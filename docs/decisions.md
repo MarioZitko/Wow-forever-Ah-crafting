@@ -34,7 +34,7 @@ Why: the API says `sold_per_day` is TSM's average of one auction house. Presenti
 Why: a missing price treated as 0 would create fake profits or fake costs. Days with any missing price are skipped, recipes without a current price are never recommended, unknown recipe prices show as unknown, and trainer recipe requirements are only an upper bound.
 
 **10. Keep zero-listing items as "experimental".**
-Why: an unsold-looking item may be an opportunity or just nonexistent; the user asked to keep them. They sit in Risky Crafts (hidden by default) and are never recommended because no price can be verified.
+Why: an unsold-looking item may be an opportunity or just nonexistent; the user asked to keep them. They sit in Risky (hidden by default) and are never recommended because no price can be verified.
 
 **11. Include consumables and materials, not only equipment.**
 Why: the first script filtered to weapons and armor, which silently dropped stones, bags and other crafts. Item class is now shown as a column instead of used as a filter.
@@ -61,8 +61,8 @@ Why: the user excluded React, a backend server, database, auth, MCP and runtime 
 **17. Presets (Strict / Balanced / Relaxed) and a short sidebar.**
 Why: with the user's original strict filters (30% margin, 5 sales/day, 80% profitable days, 20% drop) the dashboard showed almost nothing, and the user found the many controls annoying. Balanced is the default; the detailed sliders and assumptions are folded into Advanced. Settings save automatically.
 
-**18. Removed the "recipes I have learned" picker; added a drops/vendors switch and a Source column.**
-Why: with hundreds of recipes the picker was unusable. What the user actually wanted was to separate recipes that need a recipe item from trainer recipes. The grid now tags each recipe as Trainer, Recipe item (buy on AH) or DROP/VENDOR recipe (not on AH), and a switch hides the latter two. The API cannot distinguish drops from vendors, so the tag is a heuristic and documented as such.
+**18. Removed the "recipes I have learned" picker; added a drops/vendors switch and a Source column.** *Superseded by 27 and 28.*
+Why: with hundreds of recipes the picker was unusable. What the user actually wanted was to separate recipes that need a recipe item from trainer recipes. The grid now tags each recipe as Trainer, Recipe item (buy on AH) or "not on AH" recipe, and a switch hides the latter two. The API cannot distinguish drops from vendors, so the tag is a heuristic and documented as such.
 
 **19. Speed: fragments, cached data and cached analysis.**
 Why: every row click reran the whole script, reloading data. Fragments limit reruns to one tab, in-memory caching avoids re-parsing the JSON, and analysis is cached by configuration.
@@ -91,6 +91,36 @@ Rejected: a database and accounts (out of scope), localStorage components (extra
 **26. Repository.**
 The code lives at https://github.com/MarioZitko/Wow-forever-Ah-crafting. Caches, the virtual environment and settings are git-ignored.
 
-## Findings so far
+## Redesign (2026-12-07, docs/PLAN.md)
 
-On EU PvP Horde with Blacksmithing 155 and a goal of 225, the market is thin: with strict filters almost nothing passes, and with Balanced a handful of recipes pass with small profits (for example Shining Mithril Pauldrons, about 1g 67s per craft after deposit, requires skill 195). Sterling Silver Shoulders has very good history but is currently held back by high material prices.
+**27. Recipe access from the recipe item's tooltip.**
+Why: the "not on AH" source label asserted a source nobody knew, and the first tab was empty while the top picks were BoP
+Nightclaw Druids plans. The tooltip, already fetched for vendor prices, has binding and `Requires <Faction> - <Rank>`
+lines. Only lines before the first separator count; after it comes the product. AH absence never sets a source.
+Rejected: scraping Wowhead at runtime (no API, unknown terms, fragile).
+
+**28. Override file `recipe_sources.json`, every entry with a link.**
+Why: vendor, zone, faction side and paid-pack gates are not in the API. A small hand-edited file adds them, shown as
+"reported by <site>". No vendor prices: the sources disagree, and 10 to 13 silver changes no decision.
+
+**29. Tabs reshaped: Craft now, Needs access, Risky, All / Search, Price Alerts.**
+Why: what matters is "can I make this now", not "trainer vs recipe item". Level Profession and Learn Recipes fold into
+Needs access; ticking an unlocked reputation moves its recipes to Craft now. The economic checks are unchanged.
+
+**30. Money in gold with two decimals in grids, `1g 67s` text elsewhere.**
+Why: the user chose gold. A `%.2f g` number column keeps header sorting numeric (checked in the browser); a text
+"1g 67s" column would sort alphabetically.
+
+**31. Profit/day ranking, 8-column grid, Price & supply chart.**
+Why: 17 columns needed horizontal scroll and the useful number was last. Profit/day leads, the rest moves to the detail
+panel or "More columns". The chart shows listings and the TSM average sale price; there is no sales history to chart.
+"Profit at avg sale" is information only: pricing logic is unchanged.
+
+**32. Sidebar folding and preset as a derived value.**
+Why: preset and the Advanced sliders disagreed. The preset is now computed from the four filter values, so editing one
+shows "Custom". Assumptions, Filters and Profile & data are expanders. Characters are a selectbox with new and delete,
+and the active name is in the page title.
+
+**33. CLI keeps its Strict defaults and says so.**
+Why: changing `DEFAULTS` would change the unit-tested `evaluate()` behaviour. The CLI prints which preset it is using
+and the flags for Balanced.

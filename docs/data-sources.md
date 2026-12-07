@@ -7,10 +7,10 @@ Base URL `https://umbralmarket.com/api/forever/v1`. Free, no key, GET only. Docu
 | Endpoint | Used for |
 |---|---|
 | `houses?region=` | Market list; maps a house id to rule set (PvE, PvP, RP, RP-PvP) and faction. |
-| `items?region&set&faction` | Current snapshot of one auction house: lowest buyout, market value, median, quantity, estimated sales. |
+| `items?region&set&faction` | Current snapshot of one auction house: lowest buyout, market value, median, quantity, item level, required level, and TSM regional `sold_per_day`, `sale_rate` and `avg_sale`. |
 | `recipes?profession=` | Every recipe of a profession: product, reagents, recipe item, skill levels. |
 | `history?region&house` | Daily prices of every item in one house for up to 90 days, in a single call. |
-| `item/{id}/tooltip` | Vendor sell price, used for deposits. |
+| `item/{id}/tooltip` | Product: vendor sell price, used for deposits. Recipe item: binding, reputation, specialisation and class requirements (see analysis-method, Access). Some recipe items answer 404; they show as unknown. |
 
 ## Rules of use (followed)
 
@@ -29,7 +29,7 @@ WoW Forever is realmless: players choose a rule set, not a realm. The auction ho
 - Confirmed sales or transaction counts (only a TradeSkillMaster estimate).
 - Realm-specific demand.
 - Auction deposit rates.
-- Vendor or drop sources for recipe items.
+- Whether a recipe item drops, is sold or comes from a quest; the vendor, zone and price; Horde/Alliance restrictions of a reputation; paid packs needed for a faction. The tooltip only gives binding (`ON_ACQUIRE` or null) and `Requires <Faction> - <Rank>` lines. Known sources are added by hand in `recipe_sources.json`, each with a link.
 - The exact skill requirement of trainer recipes.
 - Per-listing depth beyond the cheapest listing (so buying many units may cost more than the shopping list says).
 

@@ -14,10 +14,12 @@ Data by [Umbral Market](https://umbralmarket.com/forever) (free API, no key). No
   - must stay profitable after a configurable price drop;
   - subtracts estimated lost deposits;
   - never recommends a craft when a current price is missing (unknown is never treated as zero).
-- Tabs: **Craft Now**, **Learn Recipes**, **Level Profession**, **Risky Crafts**, **All / Search**, **Price Alerts**.
-- Click a recipe for price history, material costs vs. usual price, competition, a shopping list, recipe source and a plain-English "why not recommended".
+- Tabs: **Craft now**, **Needs access**, **Risky**, **All / Search**, **Price Alerts**. The page opens on the first non-empty tab.
+- Ranked by **Profit/day (est.)**; the grid shows 8 columns in gold (`0.27 g` = 27 silver), with a "More columns" switch.
+- Recipe access (trainer, AH, reputation, bind-on-pickup, specialisation) is read from the recipe item's tooltip. Tick the reputations you have and those recipes move to Craft now.
+- Click a recipe for a Price & supply chart, profit at the TSM average sale price, material costs vs. usual price, a shopping list, how to get the recipe and a plain-English "why not recommended".
 - **Price alerts**: watch materials and get a banner when they drop to your target.
-- Presets (Strict / Balanced / Relaxed), a drops/vendor-recipe switch, automatic local settings save.
+- Presets (Strict / Balanced / Relaxed; "Custom" once you edit a filter), character profiles, automatic local settings save.
 
 ## Run it (Windows)
 
@@ -34,23 +36,25 @@ python -m venv .venv
 ## Command line
 
 ```powershell
-python craft_analyzer.py --house 113 --skill 155 --max-skill 225 --budget 50
+python craft_analyzer.py --house 113 --skill 155 --max-skill 225 --budget 50 --unlocked "Nightclaw Druids"
 ```
+
+The CLI defaults are the **Strict** preset (30% margin, 5 sales/day, 80% of days, 20% drop) and it says so in its output. For the app's Balanced results add `--min-roi 0.15 --min-sales 2 --min-profit-days 0.6 --price-drop 0.1`.
 
 `craft_analyzer.py` holds all API and profit logic; `app.py` is only the UI.
 
 ## Tests
 
 ```powershell
-python -m unittest test_craft_analyzer      # profit maths, incl. the price-spike regression
+python -m unittest test_craft_analyzer      # profit maths and recipe access (tooltip fixtures, no network)
 python test_app.py                          # headless UI smoke test (uses a temp settings file)
 ```
 
 ## Caveats
 
 - **Sales/day are TSM regional averages per auction house**, not realm-specific and not confirmed transactions.
-- Deposit rate and market capture are **assumptions** (adjustable under Advanced); income figures are not predictions.
-- The API does not say whether a recipe item is a drop or a vendor item. "DROP/VENDOR" means a recipe item that is not on the AH.
+- Deposit rate and market capture are **assumptions** (adjustable under Assumptions); income figures are not predictions.
+- The API gives a recipe item's binding and reputation requirement, but not whether it drops or is sold, by whom, or for how much. Those show as unknown unless `recipe_sources.json` names a source (with a link); AH absence is never taken as a source.
 - Trainer recipes have no exact skill requirement in the API, only an upper bound.
 - Alerts only appear while the page is open.
 

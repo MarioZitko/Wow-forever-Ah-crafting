@@ -5,7 +5,10 @@
 - **Demand is an estimate and regional.** Treat sales per day as a rough guide.
 - **Assumed numbers:** deposit rate (30%), lost listings per craft, and market capture (10%). They are adjustable and labelled, but they are guesses.
 - **Shopping list depth:** prices assume the cheapest listing; buying large quantities may cost more. A "short supply" note appears when fewer units are listed than needed.
-- **Recipe sources:** the API cannot tell a drop from a vendor item. "DROP/VENDOR recipe (not on AH)" only means a recipe item that is not currently on the auction house.
+- **Recipe sources:** the tooltip gives binding and reputation, not vendor, drop, zone, price, faction side or paid-pack gates. These are known only through `recipe_sources.json` (hand-edited, with links, may go stale). Unknown stays unknown.
+- **Reputations are self-reported:** the app cannot see a character's standing; the user ticks what is unlocked.
+- **Listing price vs sale price:** prices are listings. TSM `avg_sale` (regional) is shown for comparison but does not change the checks.
+- **No sales history:** the Price & supply chart shows listed units, not sales.
 - **Trainer recipe requirements** are upper bounds; trainer costs are unknown.
 - **Thin markets:** with the default settings on EU PvP Horde (Blacksmithing 155 to 225) only a handful of recipes pass and their profit per craft is small (silver to a couple of gold).
 - **Alerts** only show while the page is open; nothing is sent when the app is closed.

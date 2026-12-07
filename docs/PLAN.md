@@ -1,6 +1,6 @@
 # Plan: recipe access, daily-profit ranking, readable grid, slimmer sidebar
 
-Status: proposal, nothing implemented yet. Written after reading all docs and code, running the analysis on the
+Status: implemented 2026-12-07 (see decisions 27 to 33). Written after reading all docs and code, running the analysis on the
 cached EU PvP Horde data, opening the dashboard in a browser, and a research pass over comparable sites
 (forever-ah.com, Umbral Market, timesaver.gg, Saddlebag, Wowhead, Warcraft Tavern, Streamlit docs).
 

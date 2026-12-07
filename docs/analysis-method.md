@@ -19,6 +19,8 @@ For each day in the history window (default 30 days) where the product **and eve
 
 Days where any price is missing are skipped, never counted as zero. A recipe needs at least 10 such days to be judged.
 
+Tooltips (vendor price and recipe access) are fetched only for recipes that pass the history, current price, sales, margin and frequency checks, at most `max_tooltips` (80) per analysis. Past the cap the vendor price stays unknown, so the recipe fails "deposit known", and its access shows "not checked (tooltip cap)".
+
 ## Checks (all must pass for a recommendation)
 
 | Check | Default (Balanced) | Reason |
@@ -47,7 +49,7 @@ Listing an item costs a deposit that is lost if the item does not sell. The API 
 
 `lost deposit = vendor sell price x deposit rate (assumed 30%) x listings lost per craft (assumed 1, plus 1 if supply is above 3 days) x quantity made`
 
-The vendor price comes from the tooltip endpoint. The rate and the number of lost listings are assumptions, adjustable under Advanced and always labelled as assumed.
+The vendor price comes from the tooltip endpoint. The rate and the number of lost listings are assumptions, adjustable under Assumptions and always labelled as assumed.
 
 ## Demand
 
@@ -62,15 +64,49 @@ Supply days = units listed / estimated sales per day. Flags are raised for suppl
 - Recipes taught by a recipe item have an exact requirement.
 - Trainer recipes have none in the API, only the "yellow" level. The requirement can never be higher than that, so it is treated as an **upper bound**, never as zero. If the upper bound is above the goal skill the recipe cannot be recommended.
 
+## Access
+
+How a recipe is learned is read from the **recipe item's tooltip** (`item/{id}/tooltip`), only the lines before the first
+separator (`{"k": "hr"}`); after it comes the product's own tooltip, whose "Classes" and "Requires Level" lines are
+about using the item, not learning the recipe.
+
+| `access` | Rule |
+|---|---|
+| `trainer` | The recipe has no recipe item (`taught_by` empty). |
+| `rep` | A line `Requires <Faction> - <Rank>`. `rep_faction` and `rep_rank` are stored. |
+| `bop` | Binding `ON_ACQUIRE`, no reputation line. Vendor, drop or quest: unknown. |
+| `tradable` | Binding `null`. Bought on the AH if listed. |
+| `unknown` | No tooltip (404, fetch failed, or not fetched). |
+
+`access_extra` lists further gates: specialisation (`Armorsmith`, `Weaponsmith`, `Master Swordsmith/Axesmith/Hammersmith`),
+a `Classes:` line, `BoP`, and "not checked (tooltip cap)" when a near-passing recipe hit the `max_tooltips` limit (80).
+
+`recipe_sources.json` (hand-edited, optional) adds what the API lacks: per faction a `side` and a `gate` note, per faction a
+vendor NPC, zone and coordinates. Every entry needs a `ref` link and is shown as "reported by <site>, not from the API".
+Rep recipes of a faction whose `side` is the other faction of the selected house are hidden. Nothing in this file changes the
+economics.
+
+`obtainable` is derived from both:
+
+| `obtainable` | Rule |
+|---|---|
+| `yes` | Trainer; tradable with a current AH price; or rep of a faction the user ticked as unlocked. |
+| `if unlocked` | Rep, not yet unlocked. |
+| `unknown` | BoP without a known source, a specialisation or class gate, a tradable recipe nobody lists, or no tooltip. |
+
+Being missing from the AH never sets a source.
+
 ## Tabs
 
 | Tab | Rule |
 |---|---|
-| Craft Now | Passes all checks, trainer recipe, requirement within current skill. |
-| Learn Recipes | Passes all checks, needs a recipe item, requirement within current skill. |
-| Level Profession | Passes all checks but needs more skill (up to the goal). |
-| Risky Crafts | Fails at least one check but was historically profitable, or the product has no listings (experimental). Not recommended. |
+| Craft now | Passes all checks, `obtainable == yes`, requirement within current skill. |
+| Needs access | Passes all checks but is gated. Rows that only need more skill come first (normal progress), then blockers: reputation, unknown source, specialisation, class. |
+| Risky | Fails at least one check but was historically profitable, or the product has no listings (experimental). Not recommended. |
 | All / Search | Every recipe, including rejected ones, so any item can be looked up and explained. |
+
+Labels carry counts; the page opens on the first non-empty tab. The "Best picks" cards use Craft now only.
+`place()` assigns the tab, so the app re-runs it (not the analysis) when the unlocked list changes.
 
 ## First batch size
 
@@ -78,4 +114,20 @@ Supply days = units listed / estimated sales per day. Flags are raised for suppl
 
 ## Ranking
 
-Sorted by "assumed income per day" = conservative profit per craft x estimated sales per day x capture share (assumed 10%). This is a ranking aid built on an assumption, **not a prediction of income**.
+Default sort is **Profit/day (est.)** = conservative profit per craft after deposit x estimated sales per day x capture share
+(assumed 10%). Crafts/day (est.) = sales/day x capture share. This is a ranking aid built on an assumption, **not a
+prediction of income**. Because sales/day is regional, crowded rows (more than 3 days of supply) keep their "crowded" note
+and a warning icon. A selector switches the sort to Profit/craft or Margin; column headers sort numerically too.
+
+## Profit at average sale (information only)
+
+`avg_sale profit = TSM avg_sale x quantity x (1 - AH cut) - current cost - lost deposit`. `avg_sale` is TSM's regional
+average of prices items actually sold at. It is shown in the detail panel and "More columns", with a warning when it is 0
+or less (also the note "loses money at avg sale price"). It does not change any check or the conservative price.
+
+## Price & supply chart
+
+There is no sales history in the API: `/history` holds lowest, market and median price and units listed per day. The
+detail panel shows the price lines with a flat line at the TSM average sale price, and listed units as bars. Sales are
+only the TSM regional figures (sold/day, sale rate), given in the caption. Drops in listed units are not read as sales
+(cancels, expiries and relists look the same).
