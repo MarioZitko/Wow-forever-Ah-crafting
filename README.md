@@ -1,0 +1,59 @@
+# WoW Forever AH Crafting Profit Dashboard
+
+A local [Streamlit](https://streamlit.io) dashboard that finds profitable profession crafts on the
+**World of Warcraft: Forever** auction house, using real prices and 30-day history.
+
+Data by [Umbral Market](https://umbralmarket.com/forever) (free API, no key). Not affiliated with Blizzard.
+
+## What it does
+
+- Pick market (EU/US, any realm type and faction), profession, current skill and goal skill.
+- Ranks every recipe of a profession on **historical** profit (daily material cost vs. daily sale value, after the 5% AH cut), not on a single price snapshot.
+- Conservative by design:
+  - sells at the *lower* of the current lowest buyout and the historical level, so price spikes don't fool it;
+  - must stay profitable after a configurable price drop;
+  - subtracts estimated lost deposits;
+  - never recommends a craft when a current price is missing (unknown is never treated as zero).
+- Tabs: **Craft Now**, **Learn Recipes**, **Level Profession**, **Risky Crafts**, **All / Search**, **Price Alerts**.
+- Click a recipe for price history, material costs vs. usual price, competition, a shopping list, recipe source and a plain-English "why not recommended".
+- **Price alerts**: watch materials and get a banner when they drop to your target.
+- Presets (Strict / Balanced / Relaxed), a drops/vendor-recipe switch, automatic local settings save.
+
+## Run it (Windows)
+
+Needs Python 3.10+. Double-click `start.bat`. It creates a `.venv`, installs `requirements.txt` and opens the dashboard at http://localhost:8501.
+
+Manual:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m streamlit run app.py
+```
+
+## Command line
+
+```powershell
+python craft_analyzer.py --house 113 --skill 155 --max-skill 225 --budget 50
+```
+
+`craft_analyzer.py` holds all API and profit logic; `app.py` is only the UI.
+
+## Tests
+
+```powershell
+python -m unittest test_craft_analyzer      # profit maths, incl. the price-spike regression
+python test_app.py                          # headless UI smoke test (uses a temp settings file)
+```
+
+## Caveats
+
+- **Sales/day are TSM regional averages per auction house**, not realm-specific and not confirmed transactions.
+- Deposit rate and market capture are **assumptions** (adjustable under Advanced); income figures are not predictions.
+- The API does not say whether a recipe item is a drop or a vendor item. "DROP/VENDOR" means a recipe item that is not on the AH.
+- Trainer recipes have no exact skill requirement in the API, only an upper bound.
+- Alerts only appear while the page is open.
+
+## API etiquette
+
+Prices come from the Umbral Market API. The tool makes one request per endpoint per run, caches for an hour (the data updates hourly), sends a descriptive User-Agent, and shows the required "Data by Umbral Market" credit.
