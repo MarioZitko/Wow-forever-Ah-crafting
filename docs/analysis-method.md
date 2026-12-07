@@ -33,7 +33,7 @@ Tooltips (vendor price and recipe access) are fetched only for recipes that pass
 | Price-drop test | still profitable after a 10% lower sale price, on history and at the current conservative price | Competitors undercut; margins must survive it. |
 | Deposit known | vendor price found | Without it the lost-deposit cost cannot be estimated, so the recipe is not recommended. |
 | Conservative profit | greater than 0 after deposits | The final safety check. |
-| Skill requirement known | upper bound is within the goal skill | See below. |
+| Skill requirement known | upper bound is within your skill (the CLI: `--max-skill`) | See below. |
 
 Strict and Relaxed presets only change four numbers: margin, sales/day, profitable days and the price drop.
 
@@ -62,7 +62,7 @@ Supply days = units listed / estimated sales per day. Flags are raised for suppl
 ## Skill requirements
 
 - Recipes taught by a recipe item have an exact requirement.
-- Trainer recipes have none in the API, only the "yellow" level. The requirement can never be higher than that, so it is treated as an **upper bound**, never as zero. If the upper bound is above the goal skill the recipe cannot be recommended.
+- Trainer recipes have none in the API, only the "yellow" level. The requirement can never be higher than that, so it is treated as an **upper bound**, never as zero. If the upper bound is above your skill the recipe cannot be recommended.
 
 ## Access
 
@@ -100,12 +100,15 @@ Being missing from the AH never sets a source.
 
 | Tab | Rule |
 |---|---|
-| Craft now | Passes all checks, `obtainable == yes`, requirement within current skill. |
-| Needs access | Passes all checks but is gated. Rows that only need more skill come first (normal progress), then blockers: reputation, unknown source, specialisation, class. |
+| Craft now | Passes all checks at the current skill. Rows with `obtainable != yes` (reputation, unknown source, specialisation, class) show a 🔒 and are listed only while the "Show 🔒 locked recipes" switch is on (default on). |
 | Risky | Fails at least one check but was historically profitable, or the product has no listings (experimental). Not recommended. |
 | All / Search | Every recipe, including rejected ones, so any item can be looked up and explained. |
 
-Labels carry counts; the page opens on the first non-empty tab. The "Best picks" cards use Craft now only.
+The skill in the sidebar is also the upper limit: recipes above it are skipped (there is no goal skill; the app ranks profit, it does not plan levelling).
+
+Icons in the Recipe column: ✅ ok; ⚠️ a warning (more than 3 days of supply, volatile price, a 24h move over 25%, or a loss at the TSM average sale price; Risky rows also get it); 🔒 locked.
+
+Labels carry counts; the page opens on the first non-empty tab. The "Best picks" cards use the Craft now rows.
 `place()` assigns the tab, so the app re-runs it (not the analysis) when the unlocked list changes.
 
 ## First batch size

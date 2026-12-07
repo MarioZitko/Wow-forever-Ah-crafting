@@ -20,7 +20,7 @@ The split matters: the same analysis runs from the command line, the dashboard a
 1. `load_data(cfg)` makes four requests (cached on disk for one hour): `houses`, `items` (current snapshot of one auction house), `recipes` (one profession) and `history` (daily prices of every item in the house, up to 90 days).
 2. `analyze(data, cfg)` walks every recipe. For each one it builds a per-day series of product price and reagent cost, then calls `evaluate()` (a pure function) to compute margins and pass/fail checks.
 3. Candidates that nearly pass get a `tooltip` request for the product (vendor sell price, for the deposit estimate) and one for the recipe item (`recipe_access()`: binding, reputation, specialisation). Both cached for 7 days per item, capped by `max_tooltips`.
-4. `place()` derives `obtainable` and the tab (Craft now, Needs access, Risky or none). The app re-runs `place()` with the user's unlocked reputations, without re-running the analysis.
+4. `place()` derives `obtainable` and the tab (Craft now, Needs access, Risky or none). The app re-runs `place()` with the user's unlocked reputations, without re-running the analysis, and folds "Needs access" into Craft now (🔒 rows, behind a switch).
 5. `app.py` renders the results; clicking a row opens a detail panel built from the same data.
 
 ## Caching layers

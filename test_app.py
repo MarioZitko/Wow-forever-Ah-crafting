@@ -11,30 +11,35 @@ at = AppTest.from_file("app.py", default_timeout=180).run()
 assert not at.exception, at.exception
 labels = [t.label for t in at.tabs]
 print("tabs:", labels)
-assert [l.split(" (")[0] for l in labels[:4]] == ["Craft now", "Needs access", "Risky", "All / Search"], labels
+assert [l.split(" (")[0] for l in labels[:3]] == ["Craft now", "Risky", "All / Search"], labels
+craft_df = lambda a: next(t for t in a.tabs if t.label.startswith("Craft now")).dataframe[0].value
 
-# default: no rep/bop/unknown recipe in Craft now; 8 columns, sorted by Profit/day
-dfs = {t.label.split(" (")[0]: t.dataframe for t in at.tabs}
-need = dfs["Needs access"][0].value
-assert list(need.columns) == GRID, list(need.columns)
-assert need["Profit/day (est.)"].dtype.kind == "f", need.dtypes
-print("Needs access rows:", len(need), "| first:", need["Recipe"].iloc[0], need["Access"].iloc[0])
-if dfs["Craft now"]:
-    craft = dfs["Craft now"][0].value
-    assert not craft["Access"].str.contains(r"Rep:|BoP|\?", regex=True).any(), craft["Access"].tolist()
-assert need["Access"].str.contains("Nightclaw Druids").any(), "fixture data: Skyforged rows expected in Needs access"
-
-# unlocking Nightclaw Druids moves the Skyforged rows to Craft now
-at.multiselect[0].set_value(["Nightclaw Druids"]).run()
-assert not at.exception, at.exception
-craft = next(t for t in at.tabs if t.label.startswith("Craft now")).dataframe[0].value
-assert craft["Recipe"].str.contains("Skyforged").any(), craft["Recipe"].tolist()
+# default: locked recipes shown (with 🔒); 8 columns, sorted by Profit/day
+craft = craft_df(at)
+assert list(craft.columns) == GRID, list(craft.columns)
+assert craft["Profit/day (est.)"].dtype.kind == "f", craft.dtypes
 s = craft["Profit/day (est.)"].fillna(-1).tolist()
 assert s == sorted(s, reverse=True), s
+assert craft["Recipe"].str.startswith("🔒").any() and craft["Access"].str.contains("Nightclaw Druids").any()
+print("Craft now rows:", len(craft), "| first:", craft["Recipe"].iloc[0], craft["Access"].iloc[0])
+
+# switch off: no locked recipe in Craft now
+at.toggle[0].set_value(False).run()
+assert not at.exception, at.exception
+tab = next(t for t in at.tabs if t.label.startswith("Craft now"))
+assert not tab.dataframe or not tab.dataframe[0].value["Recipe"].str.startswith("🔒").any()
+print("locked hidden:", tab.label)
+
+# unlocking Nightclaw Druids brings the Skyforged rows back without a lock
+at.multiselect[0].set_value(["Nightclaw Druids"]).run()
+assert not at.exception, at.exception
+craft = craft_df(at)
+sky = craft[craft["Recipe"].str.contains("Skyforged")]
+assert len(sky) and not sky["Recipe"].str.startswith("🔒").any(), craft["Recipe"].tolist()
 print("unlocked -> Craft now:", len(craft), "rows")
 
 # detail panel of each tab renders (price & supply charts)
-for key in ("dfNeeds access", "dfRisky"):
+for key in ("dfCraft now", "dfRisky"):
     at2 = AppTest.from_file("app.py", default_timeout=180)
     at2.session_state[key] = {"selection": {"rows": [0], "columns": []}}
     at2.run()

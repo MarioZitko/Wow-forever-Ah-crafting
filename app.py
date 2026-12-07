@@ -17,9 +17,10 @@ CACHE = os.path.join(HERE, "cache")
 PROFESSIONS = ["alchemy", "blacksmithing", "cooking", "enchanting", "engineering", "first-aid", "leatherworking",
                "tailoring", "mining", "herbalism", "skinning", "fishing"]
 G = 10000  # copper per gold
-DEFAULT_CHAR = dict(region="eu", house=113, profession="blacksmithing", skill=155, target=225, budget=50.0,
+DEFAULT_CHAR = dict(region="eu", house=113, profession="blacksmithing", skill=155, budget=50.0,
                     preset="Balanced", min_roi=15, min_sales=2.0, min_profit_days=60, price_drop=10, deposit_rate=30,
-                    failed_listings=1, capture_share=10, lookback=30, unlocked=[])
+                    failed_listings=1, capture_share=10, lookback=30, unlocked=[],
+                    show_locked=True)
 NEW = "+ New character"
 
 st.set_page_config(page_title="Craft Profit Dashboard", layout="wide")
@@ -106,9 +107,7 @@ with st.sidebar:
     now = next((k for k, v in mk.items() if v == (ss.region, ss.house)), labels[0])
     ss.region, ss.house = mk[st.selectbox("Market", labels, index=labels.index(now))]
     ss.profession = st.selectbox("Profession", PROFESSIONS, index=PROFESSIONS.index(ss.profession))
-    c1, c2 = st.columns(2)
-    ss.skill = c1.number_input("Skill", 0, 300, ss.skill)
-    ss.target = c2.number_input("Goal", 0, 300, ss.target)
+    ss.skill = st.number_input("Skill", 0, 300, ss.skill, help="Recipes above this skill are left out")
     ss.budget = st.number_input("Budget (gold)", 0.0, 1e6, float(ss.budget), 10.0, help="0 = no limit")
     picky = st.container()  # filled after the Filters expander, so it reflects this run's slider values
     with st.expander("Assumptions"):
@@ -131,7 +130,7 @@ with st.sidebar:
         ss.update(zip(FILTERS, PRESETS[pick]), preset=pick)
         st.rerun()
 
-cfg = ca.make_cfg(region=ss.region, house=ss.house, profession=ss.profession, skill=ss.skill, max_skill=ss.target,
+cfg = ca.make_cfg(region=ss.region, house=ss.house, profession=ss.profession, skill=ss.skill, max_skill=ss.skill,
                   budget=ss.budget * G if ss.budget else None, lookback=ss.lookback,
                   min_roi=ss.min_roi / 100, min_sales=ss.min_sales, min_profit_days=ss.min_profit_days / 100,
                   price_drop=ss.price_drop / 100, deposit_rate=ss.deposit_rate / 100,
@@ -189,13 +188,18 @@ def watch_add(item, name, target):
 out, skipped = run_analysis(json.dumps(vars(cfg), sort_keys=True), ss.bust)
 st.title(f"{data['label']} - {cfg.profession.title()} - {ss.char_name}")
 
-fc1, fc2 = st.columns([3, 2])
+fc1, fc2, fc3 = st.columns([3, 2, 1.4], vertical_alignment="bottom")
 q = fc1.text_input("Search recipe, item or material", placeholder="e.g. sterling, mithril, bar").strip().lower()
 reps = sorted({x["rep_faction"] for x in out if x["rep_faction"] and not x["hidden"]})
 ss.unlocked = fc2.multiselect("Reputations I have unlocked", reps, [u for u in ss.unlocked if u in reps],
-                              help="Recipes that need one of these move to Craft now")
+                              help="Recipes that need one of these count as unlocked (no 🔒)")
+ss.show_locked = fc3.toggle("Show 🔒 locked recipes", ss.show_locked,
+                            help="Also list recipes that pass all filters but need a reputation, a recipe of unknown "
+                                 "source (bind on pickup, not on the AH) or a specialisation")
 for x in out:  # cheap re-placement, so unlocking does not rerun the analysis
     ca.place(x, cfg.skill, ss.unlocked, data["faction"])
+    if x["tab"] == "Needs access" and ss.show_locked:
+        x["tab"] = "Craft now"
 out = [x for x in out if not x["hidden"]]
 
 # settings are saved automatically
@@ -212,13 +216,13 @@ if hits:
 good = sorted([x for x in out if x["tab"] == "Craft now"], key=lambda x: -(x["sust_day"] or 0))
 gated = sum(x["tab"] == "Needs access" for x in out)
 if good:
-    st.success(f"{len(good)} recipes you can craft now pass your filters. Best picks:")
+    st.success(f"{len(good)} recipes pass your filters. Best picks:")
     for col, x in zip(st.columns(min(3, len(good))), good):
         col.metric(x["recipe"], f"{ca.gold(x['sust_day'])} / day (est.)",
                    f"{ca.gold(x['cons_after'])} / craft · {ca.pct(x['med_roi'])} margin")
 elif gated:
-    st.info(f"Nothing you can craft right now passes your filters. {gated} recipes pass but need more skill, "
-            "a reputation or a recipe of unknown source: see Needs access.")
+    st.info(f"{gated} recipes pass your filters but are locked (reputation or unknown recipe source). "
+            "Turn on 'Show 🔒 locked recipes' to list them.")
 else:
     st.warning("Nothing passes these filters. Try 'Relaxed' in the sidebar, or look at the Risky tab.")
     fails = {}
@@ -249,7 +253,7 @@ def skill_text(x):
 
 
 def icon(x):
-    if x["tab"] == "Needs access":
+    if x["pass_all"] and x["obtainable"] != "yes":
         return "🔒"
     if x["tab"] in (None, "Risky") or any(f.startswith(WARN) for f in x["flags"]):
         return "⚠️"
@@ -422,9 +426,7 @@ def show(key, note):
     wide = c2.checkbox("More columns", key=f"wide{key}")
     if key == "Risky" and not q and not c3.checkbox("Also show items nobody is selling", False, key="exp"):
         rows = [x for x in rows if x["listed"]]
-    # Needs access: rows that only need more skill first (normal progress), then real blockers
-    rows.sort(key=lambda x: (key == "Needs access" and x["obtainable"] != "yes", x[by] is None, -(x[by] or 0),
-                             -(x["med_roi"] or -9)))
+    rows.sort(key=lambda x: (x[by] is None, -(x[by] or 0), -(x["med_roi"] or -9)))
     if not rows:
         st.info("Nothing here with the current filters.")
         return
@@ -439,8 +441,9 @@ def show(key, note):
         st.caption("Click a row for price & supply, access, materials and a shopping list.")
 
 
-TABDEF = [("Craft now", "You can learn and craft these now, and they pass all filters. 🔒 gated · ⚠️ warning · ✅ ok."),
-          ("Needs access", "Pass all filters but need more skill, a reputation, or a recipe whose source is unknown."),
+TABDEF = [("Craft now", "Pass all filters at your skill. ✅ ok · ⚠️ warning: crowded, volatile price, big 24h move or "
+                        "loses money at the average sale price (details when you click the row) · 🔒 needs a "
+                        "reputation or a recipe of unknown source."),
           ("Risky", "Fail at least one filter but were historically profitable, or have no listings. Not recommended."),
           ("All", "Every recipe, including rejected ones. Use the search box to find a specific item.")]
 cnt = {k: sum((x["tab"] == k or k == "All") and hit(x) for x in out) for k, _ in TABDEF}

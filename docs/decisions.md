@@ -124,3 +124,9 @@ and the active name is in the page title.
 **33. CLI keeps its Strict defaults and says so.**
 Why: changing `DEFAULTS` would change the unit-tested `evaluate()` behaviour. The CLI prints which preset it is using
 and the flags for Balanced.
+
+**34. Needs access tab and goal skill removed (user feedback, same day).**
+Why: Craft now was empty for every profession, because almost every passing recipe needs a reputation or a BoP recipe
+of unknown source, or more skill. The user wants a profit tool, not a levelling planner. The skill is now also the upper
+limit; locked recipes stay in Craft now with a 🔒 and a switch hides them. `place()` still returns "Needs access" (CLI);
+the app folds it into Craft now.

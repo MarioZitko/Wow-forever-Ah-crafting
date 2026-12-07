@@ -7,16 +7,16 @@ Data by [Umbral Market](https://umbralmarket.com/forever) (free API, no key). No
 
 ## What it does
 
-- Pick market (EU/US, any realm type and faction), profession, current skill and goal skill.
+- Pick market (EU/US, any realm type and faction), profession and current skill. Only recipes up to that skill count: this is a profit tool, not a levelling planner.
 - Ranks every recipe of a profession on **historical** profit (daily material cost vs. daily sale value, after the 5% AH cut), not on a single price snapshot.
 - Conservative by design:
   - sells at the *lower* of the current lowest buyout and the historical level, so price spikes don't fool it;
   - must stay profitable after a configurable price drop;
   - subtracts estimated lost deposits;
   - never recommends a craft when a current price is missing (unknown is never treated as zero).
-- Tabs: **Craft now**, **Needs access**, **Risky**, **All / Search**, **Price Alerts**. The page opens on the first non-empty tab.
+- Tabs: **Craft now**, **Risky**, **All / Search**, **Price Alerts**. The page opens on the first non-empty tab.
 - Ranked by **Profit/day (est.)**; the grid shows 8 columns in gold (`0.27 g` = 27 silver), with a "More columns" switch.
-- Recipe access (trainer, AH, reputation, bind-on-pickup, specialisation) is read from the recipe item's tooltip. Tick the reputations you have and those recipes move to Craft now.
+- Recipe access (trainer, AH, reputation, bind-on-pickup, specialisation) is read from the recipe item's tooltip. Recipes that need a reputation or a recipe of unknown source show with 🔒 in Craft now; a switch hides them, and ticking a reputation as unlocked removes the lock.
 - Click a recipe for a Price & supply chart, profit at the TSM average sale price, material costs vs. usual price, a shopping list, how to get the recipe and a plain-English "why not recommended".
 - **Price alerts**: watch materials and get a banner when they drop to your target.
 - Presets (Strict / Balanced / Relaxed; "Custom" once you edit a filter), character profiles, automatic local settings save.
