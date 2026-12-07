@@ -1,0 +1,81 @@
+# Analysis method
+
+## Prices used
+
+| Name | Source field | Meaning |
+|---|---|---|
+| Current executable price | `minp` (lowest buyout) | What you could actually buy or undercut right now. |
+| Historical market value | `mkt` per day | Average of the cheapest 15% of listed units. Used for history because it is less noisy than a single lowest listing. |
+
+Current and historical prices are never mixed up in one number. The report shows both and says which was used.
+
+## Per-recipe calculation
+
+For each day in the history window (default 30 days) where the product **and every reagent** have a price:
+
+- `net sale = product market value x quantity made x (1 - AH cut)` (cut = 5%)
+- `cost = sum(reagent market value x quantity)`, using that same day's prices
+- `profit = net sale - cost`, `margin (ROI) = profit / cost`
+
+Days where any price is missing are skipped, never counted as zero. A recipe needs at least 10 such days to be judged.
+
+## Checks (all must pass for a recommendation)
+
+| Check | Default (Balanced) | Reason |
+|---|---|---|
+| Enough history | 10 days | One or two days of data is not evidence. |
+| Current price present | product and all reagents have a current listing | Never recommend a craft whose price cannot be checked now. |
+| Sales per day | at least 2 (estimate) | A profitable item nobody buys is not profitable. |
+| Median margin | at least 15%, and the last 7 days also | Must hold over the month and recently. |
+| Profitable days | at least 60% of days | Consistency, not a lucky average. |
+| Price-drop test | still profitable after a 10% lower sale price, on history and at the current conservative price | Competitors undercut; margins must survive it. |
+| Deposit known | vendor price found | Without it the lost-deposit cost cannot be estimated, so the recipe is not recommended. |
+| Conservative profit | greater than 0 after deposits | The final safety check. |
+| Skill requirement known | upper bound is within the goal skill | See below. |
+
+Strict and Relaxed presets only change four numbers: margin, sales/day, profitable days and the price drop.
+
+## Conservative sell price
+
+`conservative sell price = min(current lowest buyout, historical market value)`
+
+A temporary spike in the product's current price cannot justify a craft, because the planning price can never exceed the usual level. Example regression case: Green Iron Boots cost 50.94 silver to make and usually sell for 35.96 silver; even if the lowest buyout spikes to 90 silver, the recipe is rejected.
+
+## Deposits
+
+Listing an item costs a deposit that is lost if the item does not sell. The API does not publish deposit rates, so:
+
+`lost deposit = vendor sell price x deposit rate (assumed 30%) x listings lost per craft (assumed 1, plus 1 if supply is above 3 days) x quantity made`
+
+The vendor price comes from the tooltip endpoint. The rate and the number of lost listings are assumptions, adjustable under Advanced and always labelled as assumed.
+
+## Demand
+
+`sold_per_day` is a TradeSkillMaster value that the API describes as the average of one auction house, regionally. It is therefore **not specific to the selected realm or house** and not a confirmed transaction count. Every place it appears says so.
+
+## Competition and risk flags
+
+Supply days = units listed / estimated sales per day. Flags are raised for supply above 3 days, price volatility (coefficient of variation above 0.5), a 24-hour price move above 25%, unknown recipe price, and any failed check.
+
+## Skill requirements
+
+- Recipes taught by a recipe item have an exact requirement.
+- Trainer recipes have none in the API, only the "yellow" level. The requirement can never be higher than that, so it is treated as an **upper bound**, never as zero. If the upper bound is above the goal skill the recipe cannot be recommended.
+
+## Tabs
+
+| Tab | Rule |
+|---|---|
+| Craft Now | Passes all checks, trainer recipe, requirement within current skill. |
+| Learn Recipes | Passes all checks, needs a recipe item, requirement within current skill. |
+| Level Profession | Passes all checks but needs more skill (up to the goal). |
+| Risky Crafts | Fails at least one check but was historically profitable, or the product has no listings (experimental). Not recommended. |
+| All / Search | Every recipe, including rejected ones, so any item can be looked up and explained. |
+
+## First batch size
+
+0 means do not craft. Otherwise start at 3 for weapons and armor (10 for consumables and materials), reduced to 1 when supply is above 3 days or volatility is high, to 2 when supply is above 1.5 days, limited by a few days of assumed market capture and by the budget.
+
+## Ranking
+
+Sorted by "assumed income per day" = conservative profit per craft x estimated sales per day x capture share (assumed 10%). This is a ranking aid built on an assumption, **not a prediction of income**.

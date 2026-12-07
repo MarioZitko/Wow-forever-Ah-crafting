@@ -1,0 +1,96 @@
+# Decision log
+
+Each entry: what was decided, why, and what was rejected. Roughly in the order things happened.
+
+## Data and scope
+
+**1. Use the Umbral Market REST API, not only the MCP server.**
+Why: the MCP `crafting_profit` tool returns only the top 25 of 248 recipes, and the low-skill recipes that matter at skill 155 sit further down. The REST API gives every recipe, a full current snapshot and bulk history in four requests. It also states clear usage rules we can follow.
+Rejected: looping the MCP tool per item (many requests, no bulk history, breaks the "one bulk request" rule).
+
+**2. Target house 113 = EU PvP Horde.**
+Why: confirmed from the `houses` endpoint (set A = PvP, Horde faction). An early web search showed Forever has no realms, so we could not guess the house; the user supplied it, and the API confirmed it.
+The pooled `eu-all` house was rejected because it mixes factions and rule sets.
+
+**3. Judge on history, not one snapshot.**
+Why: early MCP results used current prices, which are noisy and easy to fool (Phantom Blade looked good at one price and bad at another). Daily history with the same day's reagent prices shows whether a margin is repeatable.
+
+**4. Historical = market value (`mkt`); current = lowest buyout (`minp`).**
+Why: the lowest listing can be a single outlier, so history uses the cheapest-15% average. But the price you can actually buy or sell at today is the lowest buyout, so current checks use that. The two were deliberately kept separate and labelled.
+
+**5. Conservative sell price = min(current, historical).**
+Why: the Green Iron Boots regression (cost 50.94 silver, usual price 35.96 silver, temporary spike). A spike must never justify crafting. This single rule is covered by a unit test.
+
+**6. Price-drop test.**
+Why: other crafters undercut. A margin that vanishes after a 10 to 20% lower price is not a margin. The user asked for 20% (Strict preset); Balanced uses 10%.
+
+**7. Lost deposits are subtracted; unknown deposits block a recommendation.**
+Why: unsold listings cost real gold, and the user asked for it. The API has no deposit rate, so the rate is an adjustable, labelled assumption. Vendor price (needed for it) is fetched only for near-passing recipes to limit requests. If it cannot be found, the recipe is not recommended rather than assumed free.
+
+**8. Demand statistics are labelled "regional estimate".**
+Why: the API says `sold_per_day` is TSM's average of one auction house. Presenting it as realm-specific or as confirmed sales would be wrong. The earlier MCP figure (13.6 sales/day for Shining Mithril Pauldrons) differed from the REST figure (about 3) for exactly this reason: different estimates.
+
+**9. Missing data is never zero.**
+Why: a missing price treated as 0 would create fake profits or fake costs. Days with any missing price are skipped, recipes without a current price are never recommended, unknown recipe prices show as unknown, and trainer recipe requirements are only an upper bound.
+
+**10. Keep zero-listing items as "experimental".**
+Why: an unsold-looking item may be an opportunity or just nonexistent; the user asked to keep them. They sit in Risky Crafts (hidden by default) and are never recommended because no price can be verified.
+
+**11. Include consumables and materials, not only equipment.**
+Why: the first script filtered to weapons and armor, which silently dropped stones, bags and other crafts. Item class is now shown as a column instead of used as a filter.
+
+## Recommendations
+
+**12. Small first batches from budget, competition and demand.**
+Why: the user wanted 1 to 3 items first. Supply days and volatility reduce the batch, the budget caps it, and 0 means do not craft.
+
+**13. Market capture is an assumption, income is a ranking aid.**
+Why: nobody can predict how much of a market one crafter gets. The column is named "assumed", and documented as not a prediction.
+
+**14. Four result tabs plus All / Search.**
+Why: the user asked for Craft Now, Learn Recipes, Level Profession and Risky Crafts. A fifth tab was added after a real question ("why not Sterling Silver Shoulders?") showed rejected recipes need to be findable and explained.
+
+**15. "Why not recommended?" explanations.**
+Why: the Sterling Silver Shoulders case: excellent history but materials 155% above usual. A table row cannot explain that. The panel now states the cause and the maximum material cost that would make it pass.
+
+## Interface
+
+**16. Streamlit, single user, no backend.**
+Why: the user excluded React, a backend server, database, auth, MCP and runtime AI. Streamlit gives sortable tables, charts and widgets in plain Python with one dependency.
+
+**17. Presets (Strict / Balanced / Relaxed) and a short sidebar.**
+Why: with the user's original strict filters (30% margin, 5 sales/day, 80% profitable days, 20% drop) the dashboard showed almost nothing, and the user found the many controls annoying. Balanced is the default; the detailed sliders and assumptions are folded into Advanced. Settings save automatically.
+
+**18. Removed the "recipes I have learned" picker; added a drops/vendors switch and a Source column.**
+Why: with hundreds of recipes the picker was unusable. What the user actually wanted was to separate recipes that need a recipe item from trainer recipes. The grid now tags each recipe as Trainer, Recipe item (buy on AH) or DROP/VENDOR recipe (not on AH), and a switch hides the latter two. The API cannot distinguish drops from vendors, so the tag is a heuristic and documented as such.
+
+**19. Speed: fragments, cached data and cached analysis.**
+Why: every row click reran the whole script, reloading data. Fragments limit reruns to one tab, in-memory caching avoids re-parsing the JSON, and analysis is cached by configuration.
+
+**20. Price alert watchlist.**
+Why: material prices swing (Silver Bar was about 155% above usual). A target price per material, with a banner when it is reached, turns "wait for cheaper materials" into something usable. A recipe's materials can be watched with one button at 10% below the usual price.
+
+## Engineering and hosting
+
+**21. Logic in `craft_analyzer.py`, UI in `app.py`.**
+Why: the first deliverable was a script. The dashboard reuses its fetching, cache and maths (the user asked not to rewrite working code). `evaluate()` is a pure function so it is easy to test.
+
+**22. `unittest` instead of pytest; Streamlit `AppTest` for UI.**
+Why: keeps dependencies minimal (only Streamlit).
+
+**23. Tests never touch real settings.**
+Why: an early test run deleted the real `settings.json`. Settings and the local-mode switch are now controlled by `CRAFT_SETTINGS` and `CRAFT_LOCAL`, and the tests use a temporary file.
+
+**24. `start.bat` answers Streamlit's first-run email prompt.**
+Why: on a fresh machine Streamlit waits for an email on stdin and never starts the server. The launcher pipes a blank line. This was found by actually launching it and checking the health endpoint.
+
+**25. Public hosting on Streamlit Community Cloud with per-session settings.**
+Why: the user wanted a public link. A shared `settings.json` on a public host would mix every visitor's data, so disk saving is only enabled by `CRAFT_LOCAL=1` (set by `start.bat`). Hosted visitors can export and import their settings. The Refresh button is hidden publicly so visitors cannot generate extra API traffic, and caches expire hourly (the data updates hourly, and without an expiry a long-running server would show stale prices).
+Rejected: a database and accounts (out of scope), localStorage components (extra third-party dependency).
+
+**26. Repository.**
+The code lives at https://github.com/MarioZitko/Wow-forever-Ah-crafting. Caches, the virtual environment and settings are git-ignored.
+
+## Findings so far
+
+On EU PvP Horde with Blacksmithing 155 and a goal of 225, the market is thin: with strict filters almost nothing passes, and with Balanced a handful of recipes pass with small profits (for example Shining Mithril Pauldrons, about 1g 67s per craft after deposit, requires skill 195). Sterling Silver Shoulders has very good history but is currently held back by high material prices.
