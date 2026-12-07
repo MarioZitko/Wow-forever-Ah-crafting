@@ -193,7 +193,7 @@ q = fc1.text_input("Search recipe, item or material", placeholder="e.g. sterling
 reps = sorted({x["rep_faction"] for x in out if x["rep_faction"] and not x["hidden"]})
 ss.unlocked = fc2.multiselect("Reputations I have unlocked", reps, [u for u in ss.unlocked if u in reps],
                               help="Recipes that need one of these count as unlocked (no 🔒)")
-ss.show_locked = fc3.toggle("Show 🔒 locked recipes", ss.show_locked,
+ss.show_locked = fc3.toggle("🔒 Locked", ss.show_locked,
                             help="Also list recipes that pass all filters but need a reputation, a recipe of unknown "
                                  "source (bind on pickup, not on the AH) or a specialisation")
 for x in out:  # cheap re-placement, so unlocking does not rerun the analysis
@@ -222,7 +222,7 @@ if good:
                    f"{ca.gold(x['cons_after'])} / craft · {ca.pct(x['med_roi'])} margin")
 elif gated:
     st.info(f"{gated} recipes pass your filters but are locked (reputation or unknown recipe source). "
-            "Turn on 'Show 🔒 locked recipes' to list them.")
+            "Turn on the 🔒 Locked switch to list them.")
 else:
     st.warning("Nothing passes these filters. Try 'Relaxed' in the sidebar, or look at the Risky tab.")
     fails = {}

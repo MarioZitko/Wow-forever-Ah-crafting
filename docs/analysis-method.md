@@ -100,7 +100,7 @@ Being missing from the AH never sets a source.
 
 | Tab | Rule |
 |---|---|
-| Craft now | Passes all checks at the current skill. Rows with `obtainable != yes` (reputation, unknown source, specialisation, class) show a 🔒 and are listed only while the "Show 🔒 locked recipes" switch is on (default on). |
+| Craft now | Passes all checks at the current skill. Rows with `obtainable != yes` (reputation, unknown source, specialisation, class) show a 🔒 and are listed only while the "🔒 Locked" switch is on (default on). |
 | Risky | Fails at least one check but was historically profitable, or the product has no listings (experimental). Not recommended. |
 | All / Search | Every recipe, including rejected ones, so any item can be looked up and explained. |
 
