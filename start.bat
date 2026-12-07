@@ -1,5 +1,6 @@
 @echo off
 cd /d "%~dp0"
+set CRAFT_LOCAL=1
 if not exist .venv\Scripts\python.exe python -m venv .venv || goto :err
 .venv\Scripts\python -m pip install -q -r requirements.txt || goto :err
 rem blank line answers Streamlit's one-time email prompt

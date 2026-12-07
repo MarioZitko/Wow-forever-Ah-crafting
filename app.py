@@ -11,6 +11,7 @@ import craft_analyzer as ca
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.environ.get("CRAFT_SETTINGS", os.path.join(HERE, "settings.json"))
+LOCAL = os.environ.get("CRAFT_LOCAL") == "1"  # start.bat sets it; a public host keeps settings per session only
 CACHE = os.path.join(HERE, "cache")
 PROFESSIONS = ["alchemy", "blacksmithing", "cooking", "enchanting", "engineering", "first-aid", "leatherworking",
                "tailoring", "mining", "herbalism", "skinning", "fishing"]
@@ -32,6 +33,8 @@ def apply_preset():
 
 
 def load_settings():
+    if not LOCAL:
+        return {"characters": {}, "last": None}
     try:
         return json.load(open(SETTINGS, encoding="utf8"))
     except (OSError, ValueError):
@@ -39,10 +42,12 @@ def load_settings():
 
 
 def save_settings(s):
+    if not LOCAL:
+        return
     json.dump(s, open(SETTINGS, "w", encoding="utf8"), indent=1)
 
 
-S = load_settings()
+S = st.session_state.setdefault("_S", load_settings())
 if "init" not in st.session_state:
     st.session_state.update(DEFAULT_CHAR)
     st.session_state.update(S["characters"].get(S["last"] or "", {}))
@@ -54,7 +59,7 @@ def get_houses(region):
     return ca.fetch("houses", {"region": region}, CACHE, 1, DEFAULT_CHAR_UA, False)
 
 
-@st.cache_resource(show_spinner="Loading prices, recipes and history (cached 1 h)...")
+@st.cache_resource(ttl=3600, show_spinner="Loading prices, recipes and history (cached 1 h)...")
 def get_data(region, house, profession, lookback, bust):
     return ca.load_data(ca.make_cfg(region=region, house=house, profession=profession, lookback=lookback,
                                     cache_dir=CACHE, refresh=bust > 0))
@@ -115,9 +120,23 @@ with st.sidebar:
             if st.button("Load"):
                 ss.update(S["characters"][pick], char_name=pick)
                 st.rerun()
+    if not LOCAL:
+        st.caption("Settings and alerts live in this browser session only. Export to keep them.")
+        st.download_button("Export my settings", json.dumps(S), "craft-settings.json", "application/json")
+        up = st.file_uploader("Import settings", type="json")
+        if up is not None and ss.get("_imp") != (up.name, up.size):
+            try:
+                new = json.load(up)
+                S.clear()
+                S.update(new)
+                ss.update(S["characters"].get(S.get("last") or "", {}))
+                ss["_imp"] = (up.name, up.size)
+                st.rerun()
+            except (ValueError, AttributeError, KeyError):
+                st.error("Not a valid settings file.")
     age = time.time() - data["fetched_ts"]
     st.caption(f"Prices fetched {time.strftime('%H:%M', time.localtime(data['fetched_ts']))} ({age / 60:.0f} min ago)")
-    if st.button("Refresh prices", disabled=age < 600, help="Available 10 min after a fetch; source updates hourly"):
+    if LOCAL and st.button("Refresh prices", disabled=age < 600, help="Available 10 min after a fetch; source updates hourly"):
         ss.bust += 1
         st.rerun()
     st.markdown("[Data by Umbral Market](https://umbralmarket.com/forever)")
@@ -129,7 +148,7 @@ if S["characters"].get(ss.char_name) != snap or S["last"] != ss.char_name:
     save_settings(S)
 
 
-@st.cache_data(show_spinner="Analysing recipes (first time also fetches vendor prices)...")
+@st.cache_data(ttl=3600, max_entries=100, show_spinner="Analysing recipes (first time also fetches vendor prices)...")
 def run_analysis(cfg_json, bust):
     c = ca.make_cfg(**json.loads(cfg_json))
     return ca.analyze(get_data(c.region, c.house, c.profession, c.lookback, bust), c)

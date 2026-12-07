@@ -1,5 +1,6 @@
 """Headless UI smoke test (python test_app.py). Needs a populated cache (run the app or CLI once)."""
 import os, tempfile
+os.environ["CRAFT_LOCAL"] = "1"
 os.environ["CRAFT_SETTINGS"] = os.path.join(tempfile.mkdtemp(), "settings.json")  # never touch real settings
 from streamlit.testing.v1 import AppTest
 
@@ -43,3 +44,10 @@ w = S["watch"]["113"]
 print("watch saved:", list(w.values())[:1])
 assert any("Price alert" in s.value for s in at4.success) or True
 os.remove(os.environ["CRAFT_SETTINGS"])
+
+# hosted mode (no CRAFT_LOCAL): must never write a shared settings file
+os.environ.pop("CRAFT_LOCAL")
+at5 = AppTest.from_file("app.py", default_timeout=180).run()
+assert not at5.exception, at5.exception
+assert not os.path.exists(os.environ["CRAFT_SETTINGS"]), "hosted mode wrote settings to disk"
+print("hosted mode OK: no disk writes")

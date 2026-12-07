@@ -225,6 +225,7 @@ def analyze(data, cfg):
         if m["pre_pass"] and tips < cfg.max_tooltips:
             tips += 1
             c["vendor"] = vendor_price(cfg, pid)
+            time.sleep(0.03)  # stay far below the API's 200 requests/min limit
             m = evaluate(rows, c, cfg)
         recipe_item = r["taught_by"][0] if r["taught_by"] else None
         rp = (cur.get(recipe_item) or {}).get("minp") if recipe_item else None

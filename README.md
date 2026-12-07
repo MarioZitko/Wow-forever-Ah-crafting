@@ -57,3 +57,11 @@ python test_app.py                          # headless UI smoke test (uses a tem
 ## API etiquette
 
 Prices come from the Umbral Market API. The tool makes one request per endpoint per run, caches for an hour (the data updates hourly), sends a descriptive User-Agent, and shows the required "Data by Umbral Market" credit.
+
+## Public hosting (Streamlit Community Cloud, free)
+
+1. Go to https://share.streamlit.io, sign in with GitHub and choose **Create app**.
+2. Repository `MarioZitko/Wow-forever-Ah-crafting`, branch `main`, main file `app.py`.
+3. Under *Advanced settings* pick Python 3.12 or newer and deploy. You get a public `*.streamlit.app` link.
+
+Hosted mode is automatic: without `CRAFT_LOCAL=1` (set only by `start.bat`) the app never writes settings to disk, so visitors cannot see each other's data. Visitors keep settings and alerts for their browser session and can use **Export / Import** in the sidebar. The Refresh button is hidden; data refreshes itself hourly. Keep the visible "Data by Umbral Market" credit.
