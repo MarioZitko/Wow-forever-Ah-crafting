@@ -5,6 +5,7 @@ import json, os, time
 from statistics import median as st_median
 from urllib.parse import urlparse
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -336,6 +337,50 @@ def access_lines(r):
     return out
 
 
+# chart colours: series slots 1-2 of the validated dataviz palette (dark steps, pass CVD and contrast checks)
+BLUE, ORANGE, MUTED = "#338ced", "#e76624", "#8a8a8a"
+X = alt.X("day:N", sort=None, title=None, axis=alt.Axis(labelAngle=0, labelOverlap="greedy", ticks=False))
+
+
+def lines(df, cols, colors, zero=True):
+    """Two gold lines with a hover rule that shows every value of that day."""
+    hover = alt.selection_point(nearest=True, on="pointerover", fields=["day"], empty=False)
+    base = alt.Chart(df).encode(x=X)
+    ln = base.transform_fold(cols, as_=["series", "gold"]).mark_line(strokeWidth=2, point=alt.OverlayMarkDef(size=36)).encode(
+        y=alt.Y("gold:Q", title="gold", scale=alt.Scale(zero=zero), axis=alt.Axis(format=",.2~f", tickCount=5)),
+        color=alt.Color("series:N", scale=alt.Scale(domain=cols, range=colors),
+                        legend=alt.Legend(orient="top", title=None, symbolType="stroke")))
+    tips = [alt.Tooltip("day:N", title="Day")] + [alt.Tooltip(f"{c}:Q", format=".2f", title=f"{c} (g)")
+                                                  for c in df.columns if c not in ("day", "Listed")]
+    rule = base.mark_rule(color=MUTED, strokeWidth=1).encode(
+        opacity=alt.condition(hover, alt.value(0.6), alt.value(0)), tooltip=tips).add_params(hover)
+    return ln, rule
+
+
+TITLE = lambda t: alt.Title(t, anchor="start", fontSize=14)
+
+
+def profit_chart(df):
+    ln, rule = lines(df, ["Sale value", "Material cost"], [BLUE, ORANGE])
+    gap = alt.Chart(df).mark_area(opacity=0.15, color=BLUE).encode(x=X, y="Material cost:Q", y2="Sale value:Q")
+    return alt.layer(gap, ln, rule).properties(title=TITLE("Profit per craft: sale value vs material cost"), height=290)
+
+
+def price_chart(df, avg):
+    ln, rule = lines(df, ["Market", "Lowest"], [BLUE, ORANGE], zero=False)  # price moves matter here, not size
+    layers = [ln, rule]
+    if avg:
+        ref = alt.Chart(pd.DataFrame({"y": [avg], "t": [f"TSM avg sale {avg:.2f} g"]}))
+        layers += [ref.mark_rule(color=MUTED, strokeDash=[4, 4]).encode(y="y:Q"),
+                   ref.mark_text(align="left", dx=4, dy=-7, color=MUTED, fontSize=11).encode(x=alt.value(0), y="y:Q", text="t:N")]
+    top = alt.layer(*layers).properties(height=200, title=TITLE("Product price"))
+    bars = alt.Chart(df).mark_bar(color=MUTED, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+        x=X, y=alt.Y("Listed:Q", title="listed", axis=alt.Axis(tickCount=3)),
+        tooltip=[alt.Tooltip("day:N", title="Day"), alt.Tooltip("Listed:Q", title="Units listed")]).properties(height=90, title=TITLE("Units listed per day (not sales)"))
+    return top, bars  # two charts, so each one fills the column width
+
+
+
 def detail(r):
     st.subheader(r["recipe"])
     st.markdown(f"Makes [{r['pname']}]({ca.ITEM_URL.format(r['product'])}) x{r['qty_made']} · {r['category']}"
@@ -364,31 +409,27 @@ def detail(r):
     win = st.radio("History window", [7, 30], horizontal=True, key=f"win{r['product']}{r['recipe_id']}")
     days, mkt = ca.series(data, cfg, r["product"], "mkt", win)
     _, minp = ca.series(data, cfg, r["product"], "minp", win)
-    _, med = ca.series(data, cfg, r["product"], "med", win)
     _, qty = ca.series(data, cfg, r["product"], "qty", win)
-    idx = pd.to_datetime(days, unit="s")
+    _, cost = ca.cost_series(data, cfg, r)
+    g = lambda v: None if v is None else v / G
+    day = pd.to_datetime(days, unit="s").strftime("%b %d").tolist()
+    net = [g(v and v * r["qty_made"] * (1 - cfg.ah_cut)) for v in mkt]
+    mat = [g(v) for v in cost[-win:]]
+    prof = pd.DataFrame({"day": day, "Sale value": net, "Material cost": mat,
+                         "Profit": [None if a is None or b is None else a - b for a, b in zip(net, mat)]})
+    price = pd.DataFrame({"day": day, "Market": [g(v) for v in mkt], "Lowest": [g(v) for v in minp], "Listed": qty})
     c1, c2 = st.columns(2)
     with c1:
-        st.caption("Product price (gold): lowest / market / median, and TSM average sale price")
-        pr = {"lowest": [v and v / G for v in minp], "market": [v and v / G for v in mkt],
-              "median": [v and v / G for v in med]}
-        if r["avg_sale"]:
-            pr["avg sale (TSM)"] = [r["avg_sale"] / G] * len(idx)
-        st.line_chart(pd.DataFrame(pr, index=idx))
+        st.altair_chart(profit_chart(prof), width="stretch")
     with c2:
-        st.caption("Units listed per day")
-        st.bar_chart(pd.DataFrame({"listed units": qty}, index=idx))
-    st.caption(f"TSM regional: ~{r['demand_day']:.1f} sold/day per house, sale rate "
-               f"{ca.pct(r['sale_rate'])}. Listings, not sales: there is no "
-               f"sales history. Now {r['qty_listed']} units in {r['auctions']} auctions; lowest buyout "
-               f"{ca.gold(r['cur_sell'])}, usual {ca.gold(r['hist_price'])}, conservative price used "
-               f"{ca.gold(r['cons_sell'])}.")
-    with st.expander("Material cost vs net sale value"):
-        _, cost = ca.cost_series(data, cfg, r)
-        net = [None if v is None else v * r["qty_made"] * (1 - cfg.ah_cut) / G for v in mkt]
-        cc = [None if v is None else v / G for v in cost[-win:]]
-        st.line_chart(pd.DataFrame({"materials": cc, "net sale": net,
-                                    "profit": [None if a is None or b is None else a - b for a, b in zip(net, cc)]}, index=idx))
+        top, bars = price_chart(price, g(r["avg_sale"]))
+        st.altair_chart(top, width="stretch", height=250)
+        st.altair_chart(bars, width="stretch", height=150)
+    st.caption(f"Sale value = market price x {r['qty_made']} after the 5% AH cut, before deposits. "
+               f"TSM regional: ~{r['demand_day']:.1f} sold/day per house, sale rate {ca.pct(r['sale_rate'])}. "
+               f"Bars are units listed, not sales (there is no sales history). Now {r['qty_listed']} units in "
+               f"{r['auctions']} auctions; lowest buyout {ca.gold(r['cur_sell'])}, usual {ca.gold(r['hist_price'])}, "
+               f"conservative price used {ca.gold(r['cons_sell'])}.")
 
     n = max(r["batch"], 1)
     st.markdown(f"**Shopping list** for {n} craft(s) at current lowest buyouts (depth beyond the cheapest listing is unknown)")

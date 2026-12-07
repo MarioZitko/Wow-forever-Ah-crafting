@@ -128,9 +128,22 @@ and a warning icon. A selector switches the sort to Profit/craft or Margin; colu
 average of prices items actually sold at. It is shown in the detail panel and "More columns", with a warning when it is 0
 or less (also the note "loses money at avg sale price"). It does not change any check or the conservative price.
 
-## Price & supply chart
+## Price & supply charts
 
 There is no sales history in the API: `/history` holds lowest, market and median price and units listed per day. The
-detail panel shows the price lines with a flat line at the TSM average sale price, and listed units as bars. Sales are
-only the TSM regional figures (sold/day, sale rate), given in the caption. Drops in listed units are not read as sales
-(cancels, expiries and relists look the same).
+detail panel shows three charts (Altair, ships with Streamlit), each with a hover tooltip per day:
+
+- **Profit per craft**: sale value (market price x quantity, after the AH cut) and material cost per day, the gap between
+  them shaded. The y-axis starts at 0 so the gap reads as size.
+- **Product price**: market and lowest price, plus a dashed line at the TSM average sale price. The y-axis does not start
+  at 0, so price moves are visible.
+- **Units listed per day** as bars, labelled "not sales".
+
+Sales are only the TSM regional figures (sold/day, sale rate), given in the caption. Drops in listed units are not read
+as sales (cancels, expiries and relists look the same).
+
+## Crafting cooldowns
+
+The API has no crafting cooldowns. `recipe_sources.json` → `cooldowns` gives hours per recipe name, each with a `ref`.
+A cooldown caps crafts/day at `24 / hours`, Profit/day becomes profit/craft x that cap, the first batch is 1, and the
+note "cooldown N h" appears. Mooncloth is set to 96 h (4 days), the figure reported for WoW: Forever.

@@ -8,7 +8,7 @@
 | `app.py` | Streamlit dashboard. Only presentation and settings; calls `craft_analyzer`. |
 | `test_craft_analyzer.py` | Unit tests for the profit maths and recipe access (`unittest`, no extra dependency). |
 | `fixtures/` | Captured recipe-item tooltips used by the access tests (no network). |
-| `recipe_sources.json` | Hand-edited recipe sources the API lacks (faction side, vendor), each with a reference link. |
+| `recipe_sources.json` | Hand-edited recipe sources the API lacks (faction side, vendor, crafting cooldowns), each with a reference link. |
 | `test_app.py` | Headless UI smoke test using Streamlit's `AppTest`. |
 | `start.bat` | Windows launcher: creates `.venv`, installs requirements, runs the app. |
 | `requirements.txt` | One dependency: `streamlit`. |

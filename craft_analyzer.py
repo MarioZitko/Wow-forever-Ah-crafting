@@ -203,7 +203,7 @@ def load_overrides(path=OVERRIDES):
         o = json.load(open(path, encoding="utf8"))
     except OSError:
         return {}
-    return {sec: {k: v for k, v in o.get(sec, {}).items() if v.get("ref")} for sec in ("factions", "vendors")}
+    return {sec: {k: v for k, v in o.get(sec, {}).items() if v.get("ref")} for sec in ("factions", "vendors", "cooldowns")}
 
 
 def recipe_access(tip, recipe, overrides):
@@ -345,14 +345,24 @@ def analyze(data, cfg):
         equipment = cls in (2, 4)
         m["demand_day"] = c["sold"]
         m["crafts_day"] = c["sold"] * cfg.capture_share
+        cd = ov.get("cooldowns", {}).get(r["name"])
+        m["cooldown_h"], m["cooldown_ref"] = (cd["hours"], cd["ref"]) if cd else (None, "")
+        if cd:  # a crafting cooldown caps crafts/day, whatever the demand
+            m["crafts_day"] = min(m["crafts_day"], 24 / cd["hours"])
+            if m["sust_day"] is not None:
+                m["sust_day"] = max(m["cons_after"], 0) * m["crafts_day"]
         avg = (pc or {}).get("avg_sale")
         # information only: what the craft earns at TSM's regional average sale price (not used by any check)
         m["avg_sale_profit"] = (avg * r["qty"] * (1 - cfg.ah_cut) - cost - (m["lost_deposit"] or 0)
                                 if avg and cost is not None else None)
         batch = recommend_batch(m, cfg, equipment)
+        if cd:
+            batch = min(batch, 1)
         flags = [k for k, v in m["passes"].items() if not v]
         if listed is False:
             flags.append("EXPERIMENTAL: no current listings")
+        if cd:
+            flags.append(f"cooldown {cd['hours']:g} h")
         if m["supply_days"] and m["supply_days"] > 3:
             flags.append("crowded (>3d supply)")
         if m["price_cv"] and m["price_cv"] > 0.5:

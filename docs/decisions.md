@@ -130,3 +130,9 @@ Why: Craft now was empty for every profession, because almost every passing reci
 of unknown source, or more skill. The user wants a profit tool, not a levelling planner. The skill is now also the upper
 limit; locked recipes stay in Craft now with a 🔒 and a switch hides them. `place()` still returns "Needs access" (CLI);
 the app folds it into Craft now.
+
+**35. Crafting cooldowns from the override file; charts redrawn.**
+Why: Mooncloth showed 637g/day because demand times capture allowed about 10 crafts a day, while it has a 4-day
+cooldown. The API has no cooldown data, so `recipe_sources.json` lists it with a source and it caps crafts/day.
+The default Streamlit line charts mixed four series on one zero-based axis; they are now three Altair charts (profit
+gap, price without a zero baseline, listed-unit bars) with hover tooltips and two colours from a validated palette.
