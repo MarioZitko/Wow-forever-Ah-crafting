@@ -1,0 +1,70 @@
+{
+ "id": 11612,
+ "name": "Plans: Dark Iron Plate",
+ "lines": [
+  {
+   "t": "Requires Blacksmithing (260)"
+  },
+  {
+   "t": "Requires Armorsmith"
+  },
+  {
+   "t": "Teaches you how to make Dark Iron Plate.",
+   "c": "g"
+  },
+  {
+   "k": "hr"
+  },
+  {
+   "t": "Dark Iron Plate",
+   "c": "q3"
+  },
+  {
+   "t": "Item Level 59",
+   "c": "y"
+  },
+  {
+   "t": "Binds when picked up"
+  },
+  {
+   "t": "Chest",
+   "r": "Plate"
+  },
+  {
+   "t": "617 Armor"
+  },
+  {
+   "t": "+12 Stamina"
+  },
+  {
+   "t": "+19 Fire Resistance",
+   "c": "g"
+  },
+  {
+   "t": "+200 Bonus Armor",
+   "c": "g"
+  },
+  {
+   "t": "Durability 135 / 135"
+  },
+  {
+   "t": "Requires Level 54"
+  },
+  {
+   "t": "Reagents: Dark Iron Bar (20), Heart of Fire (8)"
+  },
+  {
+   "k": "money",
+   "t": "Sell Price:",
+   "m": 3000
+  }
+ ],
+ "meta": {
+  "ilvl": null,
+  "binding": null,
+  "class": 9,
+  "inv": 0,
+  "cls": 9,
+  "sub": 4
+ }
+}

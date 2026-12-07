@@ -1,0 +1,13 @@
+{
+  "_about": "Hand-edited recipe sources that the API does not provide. Every entry needs a 'ref'. Shown as 'reported by <site>, not from the API'.",
+  "factions": {
+    "Nightclaw Druids": {"side": "both", "gate": "needs a Skyborne pack on the account",
+                         "ref": "https://www.wowhead.com/forever/guide/reputation/nightclaw-druids-quests-quartermaster-rewards"},
+    "Kirin Tor": {"side": "alliance", "ref": "https://www.warcrafttavern.com/forever/guides/blacksmithing-plans"},
+    "Earthen Ring": {"side": "horde", "ref": "https://www.warcrafttavern.com/forever/guides/blacksmithing-plans"}
+  },
+  "vendors": {
+    "Nightclaw Druids": {"npc": "Vayn Moongaze", "zone": "Zephras Isle", "coords": "63.8, 36.0",
+                         "ref": "https://www.wowhead.com/forever/npc=254151/vayn-moongaze"}
+  }
+}

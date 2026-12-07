@@ -1,0 +1,65 @@
+{
+ "id": 276955,
+ "name": "Plans: Azure Skyforged Chain",
+ "lines": [
+  {
+   "t": "Binds when picked up"
+  },
+  {
+   "t": "Requires Blacksmithing (50)"
+  },
+  {
+   "t": "Requires Nightclaw Druids - Friendly"
+  },
+  {
+   "t": "Teaches you how to craft Azure Skyforged Chain.",
+   "c": "g"
+  },
+  {
+   "k": "hr"
+  },
+  {
+   "t": "Azure Skyforged Chain",
+   "c": "q2"
+  },
+  {
+   "t": "Item Level 10",
+   "c": "y"
+  },
+  {
+   "t": "Binds when equipped"
+  },
+  {
+   "t": "Waist",
+   "r": "Mail"
+  },
+  {
+   "t": "61 Armor"
+  },
+  {
+   "t": "+1 Stamina"
+  },
+  {
+   "t": "Durability 20 / 20"
+  },
+  {
+   "t": "Requires Level 5"
+  },
+  {
+   "t": "Reagents: Copper Bar (6)"
+  },
+  {
+   "k": "money",
+   "t": "Sell Price:",
+   "m": 237
+  }
+ ],
+ "meta": {
+  "ilvl": null,
+  "binding": "ON_ACQUIRE",
+  "class": 9,
+  "inv": 0,
+  "cls": 9,
+  "sub": 4
+ }
+}

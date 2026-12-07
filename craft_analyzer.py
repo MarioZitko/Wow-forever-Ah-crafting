@@ -11,7 +11,7 @@ Example:
   python craft_analyzer.py --region eu --house 113 --profession blacksmithing \
       --skill 155 --max-skill 225
 """
-import argparse, collections, gzip, json, os, statistics as st, sys, time, urllib.request, urllib.parse
+import argparse, collections, gzip, json, os, re, statistics as st, sys, time, urllib.error, urllib.request, urllib.parse
 
 BASE = "https://umbralmarket.com/api/forever/v1"
 CREDIT = "Data by Umbral Market - https://umbralmarket.com/forever"
@@ -56,7 +56,7 @@ CLS = {0: "consumable", 1: "container", 2: "weapon", 3: "gem", 4: "armor", 5: "r
 DEMAND_SCOPE = ("TSM regional average per auction house (NOT specific to this realm/house); "
                 "an estimate, not confirmed sales")
 DEFAULTS = dict(region="eu", house=113, profession="blacksmithing", skill=0, max_skill=225, known=(),
-                budget=None, lookback=30, min_days=10, min_sales=5.0, min_roi=0.30, min_profit_days=0.80,
+                unlocked=(), budget=None, lookback=30, min_days=10, min_sales=5.0, min_roi=0.30, min_profit_days=0.80,
                 price_drop=0.20, ah_cut=0.05, deposit_rate=0.30, failed_listings=1, capture_share=0.10,
                 max_tooltips=80, cache_dir="cache", cache_hours=1.0, refresh=False,
                 ua="craft-analyzer/1.0 (personal profit screener)")
@@ -87,7 +87,7 @@ def load_data(cfg):
         if d["bkey"] == "":
             cur[d["id"]] = d
     f = cache_file("items", iq, cfg.cache_dir)
-    return dict(houses=houses, label=f"{cfg.region.upper()} {s['label']} {faction.title()}", house=cfg.house,
+    return dict(houses=houses, faction=faction, label=f"{cfg.region.upper()} {s['label']} {faction.title()}", house=cfg.house,
                 scan_ts=items["ts"], fetched_ts=os.path.getmtime(f) if os.path.exists(f) else time.time(),
                 cur=cur, rec=rec, hist=hist)
 
@@ -179,18 +179,121 @@ def recommend_batch(m, cfg, equipment):
     return max(n, 0)
 
 
-def vendor_price(cfg, pid):
+def tooltip(cfg, item):
+    """Item tooltip (7-day cache) or None when missing (404) or the fetch fails."""
     try:
-        t = fetch(f"item/{pid}/tooltip", {"region": cfg.region, "house": cfg.house}, cfg.cache_dir, 24 * 7, cfg.ua, False)
-        return next((l["m"] for l in t["lines"] if l.get("k") == "money"), None)
-    except Exception:
+        return fetch(f"item/{item}/tooltip", {"region": cfg.region, "house": cfg.house}, cfg.cache_dir, 24 * 7, cfg.ua, False)
+    except (OSError, ValueError, urllib.error.URLError):
         return None
+
+
+def vendor_price(cfg, pid):
+    t = tooltip(cfg, pid)
+    return next((l["m"] for l in t["lines"] if l.get("k") == "money"), None) if t else None
+
+
+SPECS = ("Armorsmith", "Weaponsmith", "Master Swordsmith", "Master Axesmith", "Master Hammersmith")
+REP_RE = re.compile(r"^Requires (.+) - (Hated|Hostile|Unfriendly|Neutral|Friendly|Honored|Revered|Exalted)$")
+OVERRIDES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recipe_sources.json")
+
+
+def load_overrides(path=OVERRIDES):
+    """Hand-edited recipe sources (optional file). Entries without a 'ref' are ignored: every fact needs a source."""
+    try:
+        o = json.load(open(path, encoding="utf8"))
+    except OSError:
+        return {}
+    return {sec: {k: v for k, v in o.get(sec, {}).items() if v.get("ref")} for sec in ("factions", "vendors")}
+
+
+def recipe_access(tip, recipe, overrides):
+    """How a recipe is learned, only from tooltip lines and the override file. AH absence never decides anything.
+    tip: tooltip of the recipe item, or None when missing/not fetched."""
+    a = dict(access="unknown", rep_faction=None, rep_rank=None, access_extra=[], source_note="", source_ref="",
+             side=None)
+    if not recipe["taught_by"]:
+        a["access"] = "trainer"
+        return a
+    if tip is None:
+        return a
+    head = []
+    for l in tip.get("lines", []):
+        if l.get("k") == "hr":  # after this comes the product's own tooltip (its class, level, sell price)
+            break
+        head.append(l.get("t") or "")
+    for t in head:
+        m = REP_RE.match(t)
+        if m:
+            a["rep_faction"], a["rep_rank"] = m.groups()
+        elif t.startswith("Requires ") and t[9:] in SPECS:
+            a["access_extra"].append(t[9:])
+        elif t.startswith("Classes: "):
+            a["access_extra"].append(t)
+    bop = (tip.get("meta") or {}).get("binding") == "ON_ACQUIRE"
+    if bop:
+        a["access_extra"].append("BoP")
+    a["access"] = "rep" if a["rep_faction"] else "bop" if bop else "tradable"
+    f = overrides.get("factions", {}).get(a["rep_faction"]) if a["rep_faction"] else None
+    v = overrides.get("vendors", {}).get(a["rep_faction"]) if a["rep_faction"] else None
+    if f:
+        a["side"] = f.get("side")
+        a["source_ref"] = f["ref"]
+        if f.get("gate"):
+            a["source_note"] = f["gate"]
+    if v:
+        where = f"vendor {v.get('npc', '?')}, {v.get('zone', '?')}" + (f" {v['coords']}" if v.get("coords") else "")
+        a["source_note"] = "; ".join(x for x in (where, a["source_note"]) if x)
+        a["source_ref"] = a["source_ref"] or v["ref"]
+        a["vendor_ref"] = v["ref"]
+    return a
+
+
+def access_text(row):
+    """Short label for the grid: Trainer, AH 0.95 g, Rep: X Friendly, BoP, ?; plus any extra gates."""
+    a = row["access"]
+    base = {"trainer": "Trainer", "bop": "BoP", "unknown": "?"}.get(a)
+    if a == "tradable":
+        base = f"AH {row['recipe_price'] / 10000:.2f} g" if row["recipe_price"] else "Tradable, none listed"
+    elif a == "rep":
+        base = f"Rep: {row['rep_faction']} {row['rep_rank']}"
+    extra = [e for e in row["access_extra"] if not (e == "BoP" and a == "bop")]
+    return ", ".join([base] + extra)
+
+
+def obtainable(row, unlocked=()):
+    """yes / if unlocked / unknown. Rep recipes are 'yes' only once the user ticks their faction as unlocked."""
+    extra = [e for e in row["access_extra"] if e != "BoP"]
+    if extra:  # specialisation or class gate
+        return "unknown"
+    acc = row["access"]
+    if acc == "trainer" or (acc == "tradable" and row["recipe_price"]):
+        return "yes"
+    if acc == "rep":
+        return "yes" if row["rep_faction"] in unlocked else "if unlocked"
+    return "unknown"
+
+
+TABS = ("Craft now", "Needs access", "Risky")
+
+
+def place(row, skill, unlocked=(), side=None):
+    """Set obtainable, hidden and tab on one analyze() row. Cheap, so the UI can redo it when 'unlocked' changes."""
+    row["obtainable"] = obtainable(row, unlocked)
+    row["hidden"] = bool(side and row.get("side") and row["side"] not in ("both", side.lower()))
+    if row["pass_all"]:
+        row["tab"] = "Craft now" if row["obtainable"] == "yes" and row["req_bound"] <= skill else "Needs access"
+    elif not row["listed"] or (row["med_roi"] is not None and row["med_roi"] > 0):
+        row["tab"] = "Risky"
+    else:
+        row["tab"] = None
+    return row
 
 
 def analyze(data, cfg):
     cur = data["cur"]
     days, hp = hist_accessor(data, cfg.lookback)
     known = {str(k).lower() for k in cfg.known}
+    ov = load_overrides()
     out, skipped, tips = [], collections.Counter(), 0
     for r in data["rec"]["recipes"]:
         pid = r["product"]
@@ -222,12 +325,18 @@ def analyze(data, cfg):
         c = dict(cost=cost, sell=pc["minp"] * r["qty"] if listed else None, sold=(pc or {}).get("sold_per_day") or 0,
                  qty_listed=(pc or {}).get("qty", 0), qty=r["qty"], vendor=None)
         m = evaluate(rows, c, cfg)
+        recipe_item = r["taught_by"][0] if r["taught_by"] else None
+        acc = recipe_access(None, r, ov)
         if m["pre_pass"] and tips < cfg.max_tooltips:
             tips += 1
             c["vendor"] = vendor_price(cfg, pid)
             time.sleep(0.03)  # stay far below the API's 200 requests/min limit
             m = evaluate(rows, c, cfg)
-        recipe_item = r["taught_by"][0] if r["taught_by"] else None
+            if recipe_item:
+                acc = recipe_access(tooltip(cfg, recipe_item), r, ov)
+                time.sleep(0.03)
+        elif m["pre_pass"]:
+            acc["access_extra"].append("not checked (tooltip cap)")
         rp = (cur.get(recipe_item) or {}).get("minp") if recipe_item else None
         learned = r["name"].lower() in known or str(r["recipe"]) in known
         m["passes"]["skill_req"] = ub is not None and ub <= cfg.max_skill
@@ -235,6 +344,11 @@ def analyze(data, cfg):
         cls = (pc or {}).get("cls")
         equipment = cls in (2, 4)
         m["demand_day"] = c["sold"]
+        m["crafts_day"] = c["sold"] * cfg.capture_share
+        avg = (pc or {}).get("avg_sale")
+        # information only: what the craft earns at TSM's regional average sale price (not used by any check)
+        m["avg_sale_profit"] = (avg * r["qty"] * (1 - cfg.ah_cut) - cost - (m["lost_deposit"] or 0)
+                                if avg and cost is not None else None)
         batch = recommend_batch(m, cfg, equipment)
         flags = [k for k, v in m["passes"].items() if not v]
         if listed is False:
@@ -247,22 +361,19 @@ def analyze(data, cfg):
             flags.append(f"24h move {pc['chg24']:+.0f}%")
         if recipe_item and rp is None:
             flags.append("recipe price unknown")
-        if m["pass_all"]:
-            tab = ("Craft Now" if (learned or trainer) else "Learn Recipes") if ub <= cfg.skill else "Level Profession"
-        elif not listed or (m["med_roi"] is not None and m["med_roi"] > 0):
-            tab = "Risky Crafts"
-        else:
-            tab = None
-        out.append(dict(
+        if m["avg_sale_profit"] is not None and m["avg_sale_profit"] <= 0:
+            flags.append("loses money at avg sale price")
+        out.append(place(dict(
             recipe=r["name"], recipe_id=r["recipe"], product=pid, pname=(pc or {}).get("name", r["name"]),
             category=CLS.get((pc or {}).get("cls"), "unknown (no listings)"), qty_made=r["qty"],
             status="learned" if learned else "trainer-accessible (not confirmed learned)" if trainer else "recipe item required",
-            req=req, req_bound=ub, yellow=r["yellow"], taught_by=r["taught_by"], recipe_price=rp,
-            recipe_source="trainer (cost unknown)" if trainer else "AH listing" if rp else "unknown (not on AH)",
+            req=req, req_bound=ub, yellow=r["yellow"], grey=r["grey"], taught_by=r["taught_by"], recipe_price=rp,
+            sale_rate=(pc or {}).get("sale_rate"), avg_sale=(pc or {}).get("avg_sale"), ilvl=(pc or {}).get("ilvl"),
+            req_level=(pc or {}).get("req"),
             reagents=[(rid, (cur.get(rid) or {}).get("name", f"#{rid}"), q, (cur.get(rid) or {}).get("minp"),
                        (cur.get(rid) or {}).get("qty")) for rid, q in r["reagents"]],
-            tab=tab, flags=flags, batch=batch, listed=listed, auctions=(pc or {}).get("n", 0),
-            qty_listed=c["qty_listed"], demand_scope=DEMAND_SCOPE, **m))
+            flags=flags, batch=batch, listed=listed, auctions=(pc or {}).get("n", 0),
+            qty_listed=c["qty_listed"], demand_scope=DEMAND_SCOPE, **acc, **m), cfg.skill, cfg.unlocked, data.get("faction")))
     return out, dict(skipped)
 
 
@@ -291,6 +402,7 @@ def main():
     a.add_argument("--skill", type=int, required=True)
     a.add_argument("--max-skill", type=int, default=225)
     a.add_argument("--known", default="", help="comma list of learned recipe ids or names")
+    a.add_argument("--unlocked", default="", help="comma list of reputations you have (e.g. 'Nightclaw Druids')")
     a.add_argument("--budget", type=float, help="gold available for the first batch")
     for k in ("min-sales", "min-roi", "min-profit-days", "price-drop", "ah-cut", "deposit-rate", "capture-share"):
         a.add_argument("--" + k, type=float, default=DEFAULTS[k.replace("-", "_")])
@@ -301,6 +413,7 @@ def main():
     A = a.parse_args()
     cfg = make_cfg(region=A.region, house=A.house, profession=A.profession, skill=A.skill, max_skill=A.max_skill,
                    known=[k.strip() for k in A.known.split(",") if k.strip()],
+                   unlocked=[k.strip() for k in A.unlocked.split(",") if k.strip()],
                    budget=A.budget * 10000 if A.budget else None, refresh=A.refresh, lookback=A.lookback,
                    **{k: getattr(A, k) for k in ("min_sales", "min_roi", "min_profit_days", "price_drop", "ah_cut",
                                                  "deposit_rate", "capture_share")})
@@ -308,15 +421,17 @@ def main():
     out, skipped = analyze(data, cfg)
     print(f"{data['label']} (house {cfg.house}) | scan {time.strftime('%Y-%m-%d %H:%M', time.gmtime(data['scan_ts']))} UTC"
           f" | {len(out)} recipes analysed, skipped {skipped}\n[{CREDIT}]")
+    strict = all(getattr(cfg, k) == DEFAULTS[k] for k in ("min_roi", "min_sales", "min_profit_days", "price_drop"))
+    print(f"Filters: {'Strict preset (the app defaults to Balanced: --min-roi 0.15 --min-sales 2 --min-profit-days 0.6 --price-drop 0.1)' if strict else 'custom'}")
     print(f"Sales/day = {DEMAND_SCOPE}. Capture = ASSUMPTION ({cfg.capture_share:.0%} of that), not predicted income.\n")
-    for tab in ("Craft Now", "Learn Recipes", "Level Profession", "Risky Crafts"):
-        rows = sorted([x for x in out if x["tab"] == tab], key=lambda x: -(x["sust_day"] or 0))
+    for tab in TABS:
+        rows = sorted([x for x in out if x["tab"] == tab and not x["hidden"]], key=lambda x: -(x["sust_day"] or 0))
         print(f"== {tab} ({len(rows)}) ==")
         for x in rows[:A.top]:
             print(f"  {x['recipe'][:30]:30} {x['category'][:10]:10} req {x['req_bound']} | ROI {pct(x['med_roi'])} "
                   f"-20% {pct(x['drop_med_roi'])} | now {gold(x['cur_profit'])} cons.after-deposit {gold(x['cons_after'])} "
                   f"| sales/d(est.) {x['demand_day']:.1f} supply {x['supply_days'] and round(x['supply_days'], 1)}d "
-                  f"| batch {x['batch']} | {x['status']}" + (f" | {', '.join(x['flags'])}" if tab == "Risky Crafts" else ""))
+                  f"| batch {x['batch']} | {access_text(x)}" + (f" | {', '.join(x['flags'])}" if tab == "Risky" else ""))
     if A.json:
         json.dump({"credit": CREDIT, "results": out}, open(A.json, "w"), indent=1, default=str)
     print(CREDIT)

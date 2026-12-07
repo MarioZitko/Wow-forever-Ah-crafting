@@ -1,0 +1,66 @@
+{
+ "id": 10424,
+ "name": "Plans: Silvered Bronze Leggings",
+ "lines": [
+  {
+   "t": "Requires Blacksmithing (130)"
+  },
+  {
+   "t": "Teaches you how to make Silvered Bronze Leggings.",
+   "c": "g"
+  },
+  {
+   "k": "hr"
+  },
+  {
+   "t": "Silvered Bronze Leggings",
+   "c": "q2"
+  },
+  {
+   "t": "Item Level 31",
+   "c": "y"
+  },
+  {
+   "t": "Binds when equipped"
+  },
+  {
+   "t": "Legs",
+   "r": "Mail"
+  },
+  {
+   "t": "176 Armor"
+  },
+  {
+   "t": "+7 Strength"
+  },
+  {
+   "t": "+6 Stamina"
+  },
+  {
+   "t": "+6 Spirit",
+   "c": "g"
+  },
+  {
+   "t": "Durability 75 / 75"
+  },
+  {
+   "t": "Requires Level 26"
+  },
+  {
+   "t": "Reagents: Bronze Bar (12), Silver Bar (4), Coarse Grinding Stone (2)"
+  },
+  {
+   "k": "money",
+   "t": "Sell Price:",
+   "m": 750
+  }
+ ],
+ "meta": {
+  "ilvl": null,
+  "binding": null,
+  "class": 9,
+  "inv": 0,
+  "cls": 9,
+  "sub": 4
+ }
+}

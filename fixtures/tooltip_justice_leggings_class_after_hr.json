@@ -1,0 +1,118 @@
+{
+ "id": 273976,
+ "name": "Plans: Justice Leggings",
+ "lines": [
+  {
+   "t": "Binds when picked up"
+  },
+  {
+   "t": "Requires Blacksmithing (300)"
+  },
+  {
+   "t": "Teaches you how to craft Justice Leggings.",
+   "c": "g"
+  },
+  {
+   "k": "hr"
+  },
+  {
+   "t": "Justice Leggings",
+   "c": "q4"
+  },
+  {
+   "t": "Crafted",
+   "col": "#86f6f0"
+  },
+  {
+   "t": "Item Level 61",
+   "c": "y"
+  },
+  {
+   "t": "Binds when equipped"
+  },
+  {
+   "t": "Unique-Equipped: Artisan's Tier (1)"
+  },
+  {
+   "t": "Legs",
+   "r": "Plate"
+  },
+  {
+   "t": "608 Armor"
+  },
+  {
+   "t": "Durability 120 / 120"
+  },
+  {
+   "t": "Classes: Paladin"
+  },
+  {
+   "t": "Requires Level 60"
+  },
+  {
+   "k": "sp"
+  },
+  {
+   "k": "set",
+   "t": "Justice Battlegear (0/6)",
+   "c": "y"
+  },
+  {
+   "k": "seti",
+   "t": "Justice Crown",
+   "c": "gr"
+  },
+  {
+   "k": "seti",
+   "t": "Justice Spaulders",
+   "c": "gr"
+  },
+  {
+   "k": "seti",
+   "t": "Justice Breastplate",
+   "c": "gr"
+  },
+  {
+   "k": "seti",
+   "t": "Justice Gauntlets",
+   "c": "gr"
+  },
+  {
+   "k": "seti",
+   "t": "Justice Leggings",
+   "c": "gr"
+  },
+  {
+   "k": "seti",
+   "t": "Justice Greaves",
+   "c": "gr"
+  },
+  {
+   "t": "(2) Set: Increases your attack speed and casting speed by 1%.",
+   "c": "gr"
+  },
+  {
+   "t": "(3) Set: Reduces the cooldown of your Hammer of Justice spell by 5 sec.",
+   "c": "gr"
+  },
+  {
+   "t": "(4) Set: +36 Attack Power against Undead.",
+   "c": "gr"
+  },
+  {
+   "t": "(5) Set: Reduces the cooldown of your Judgement spell by 0.5 sec.",
+   "c": "gr"
+  },
+  {
+   "t": "Reagents: Malleable Essence of Nature (5), Arcanite Bar (4), Heavy Thorium Bar (18), Elemental Flux"
+  }
+ ],
+ "meta": {
+  "ilvl": null,
+  "binding": "ON_ACQUIRE",
+  "class": 9,
+  "inv": 0,
+  "cls": 9,
+  "sub": 4
+ }
+}
