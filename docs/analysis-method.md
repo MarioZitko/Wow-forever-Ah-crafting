@@ -11,7 +11,7 @@ Current and historical prices are never mixed up in one number. The report shows
 
 ## Per-recipe calculation
 
-For each day in the history window (default 30 days) where the product **and every reagent** have a price:
+For each day in the history window (default 14 days; used for the charts and risk warnings, not for profit) where the product **and every reagent** have a price:
 
 - `net sale = product market value x quantity made x (1 - AH cut)` (cut = 5%)
 - `cost = sum(reagent market value x quantity)`, using that same day's prices
@@ -19,29 +19,40 @@ For each day in the history window (default 30 days) where the product **and eve
 
 Days where any price is missing are skipped, never counted as zero. A recipe needs at least 10 such days to be judged.
 
-Tooltips (vendor price and recipe access) are fetched only for recipes that pass the history, current price, sales, margin and frequency checks, at most `max_tooltips` (80) per analysis. Past the cap the vendor price stays unknown, so the recipe fails "deposit known", and its access shows "not checked (tooltip cap)".
+Tooltips (vendor price and recipe access) are fetched only for recipes that pass the current-price and minimum-margin filters, at most `max_tooltips` (80) per analysis. Past the cap the vendor price stays unknown (lost deposit not subtracted, "deposit unknown" warning) and access shows "not checked (tooltip cap)".
 
-## Checks (all must pass for a recommendation)
+## Hard filters (decide whether a recipe is recommended)
 
-| Check | Default (Balanced) | Reason |
+| Filter | Default (Balanced) | Reason |
 |---|---|---|
-| Enough history | 10 days | One or two days of data is not evidence. |
-| Current price present | product and all reagents have a current listing | Never recommend a craft whose price cannot be checked now. |
-| Sales per day | at least 2 (estimate) | A profitable item nobody buys is not profitable. |
-| Median margin | at least 15%, and the last 7 days also | Must hold over the month and recently. |
-| Profitable days | at least 60% of days | Consistency, not a lucky average. |
-| Price-drop test | still profitable after a 10% lower sale price, on history and at the current conservative price | Competitors undercut; margins must survive it. |
-| Deposit known | vendor price found | Without it the lost-deposit cost cannot be estimated, so the recipe is not recommended. |
-| Conservative profit | greater than 0 after deposits | The final safety check. |
-| Skill requirement known | upper bound is within your skill (the CLI: `--max-skill`) | See below. |
+| Current price present | product and all reagents have a current listing | Profit cannot be computed without it. |
+| Minimum profit | margin at least 15% at the sell price below, after the 5% AH cut, before deposits | The one profit gate. |
+| Budget | material cost of one craft at most the budget (0 = no limit) | You must afford a craft. |
+| Skill | requirement (upper bound for trainer recipes) within your skill; else Future opportunities | |
+| Access | learned (Craft now) or not yet (Learn recipes) | See Tabs. |
 
-Strict and Relaxed presets only change four numbers: margin, sales/day, profitable days and the price drop.
+## Risk indicators (shown, never exclude)
 
-## Conservative sell price
+Failed indicators appear in the **Risks** column and as ⚠️; they never hide a recipe or change its tab.
 
-`conservative sell price = min(current lowest buyout, historical market value)`
+| Indicator | Default (Balanced) |
+|---|---|
+| Thin history | fewer than 10 days |
+| Low sales | under 2/day (regional estimate) |
+| Low historical margin | median margin, or last 7 days, under the minimum |
+| Not profitable most days | under 60% of days |
+| Fails the price-drop test | loses money after a 10% lower sale price |
+| Deposit unknown | no vendor price |
+| Loses money after deposits | conservative profit after the assumed lost deposit <= 0 |
+| Crowded / volatile / 24h move / loses at avg sale | over 3 days of supply / price CV over 0.5 / move over 25% / TSM average sale price |
 
-A temporary spike in the product's current price cannot justify a craft, because the planning price can never exceed the usual level. Example regression case: Green Iron Boots cost 50.94 silver to make and usually sell for 35.96 silver; even if the lowest buyout spikes to 90 silver, the recipe is rejected.
+Market capture share only scales Profit/day (est.), crafts/day and the first batch size; it never decides eligibility. Strict and Relaxed presets change the minimum margin (hard) and three indicator thresholds.
+
+## Sell price (same basis as the materials)
+
+`sell price = min(current lowest buyout, 1.25 x median of the product's market value over the last 3 days)`
+
+Materials are priced at their current lowest buyout, so the product is too: both sides are what you pay or undercut today (the basis AHledger uses). The old rule capped the sale at the 30-day median while materials stayed at today's price, which rejected profitable crafts in a rising market (Dense Grinding Stone: materials +80% and product +69% in 7 days). The 3-day cap still stops a one-day spike ("price spike: sell capped" warning). With no price history the current lowest buyout is used (and "thin history" is flagged). Example regression case: Green Iron Boots cost 50.94 silver to make and usually sell for 35.96 silver; even if the lowest buyout spikes to 90 silver, the recipe is rejected.
 
 ## Deposits
 
@@ -53,7 +64,7 @@ The vendor price comes from the tooltip endpoint. The rate and the number of los
 
 ## Demand
 
-`sold_per_day` is a TradeSkillMaster value that the API describes as the average of one auction house, regionally. It is therefore **not specific to the selected realm or house** and not a confirmed transaction count. Every place it appears says so.
+Sales/day comes from **Forever AH** (forever-ah.com, `/v1/houses/{key}/market`, 100 ids a call, cached 6 h) for the selected auction house: auctions that disappeared between hourly snapshots while they still had at least 2 hours left. Those were bought **or cancelled**, so it can overstate real sales; capture share stays the main brake. Where Forever AH has no figure for an item, or the site is down or busy, the item falls back to Umbral's TSM `sold_per_day`, the regional average of one auction house (not specific to this house, usually far lower: Arcanite Rod 4/day vs 73 on Forever AH and about 22 on AHledger on 2026-12-07). The detail panel shows which source a row used, and both numbers.
 
 ## Competition and risk flags
 
@@ -100,16 +111,27 @@ Being missing from the AH never sets a source.
 
 | Tab | Rule |
 |---|---|
-| Craft now | Passes all checks at the current skill. Rows with `obtainable != yes` (reputation, unknown source, specialisation, class) show a 🔒 and are listed only while the "🔒 Locked" switch is on (default on). |
-| Risky | Fails at least one check but was historically profitable, or the product has no listings (experimental). Not recommended. |
+| Craft now | Passes the hard filters, recipe within the current skill, and learned: trainer recipes, or plans the user marked learned (click the row, "I have learned this plan" switch in the detail panel). A reputation or unknown-source plan is never craftable until marked learned. |
+| Learn recipes | Passes the hard filters within the current skill, but the plan is not marked learned. 🔒 when `obtainable != yes`. |
+| Level profession | Learned, within skill and still giving skill-ups (not a tab value: a recipe can also be in Craft now). Sorted by net cost per skill point. |
+| Future opportunities | Passes the hard filters but needs more than the current skill (no upper cap: you keep levelling). Sorted by required skill, closest first; the Skill column shows the points still needed (+N). |
+| Risky | Within your skill but fails a hard filter (margin, budget or no current price), yet was historically profitable, or the product has no listings. Not recommended right now. |
 | All / Search | Every recipe, including rejected ones, so any item can be looked up and explained. |
 
-The skill in the sidebar is also the upper limit: recipes above it are skipped (there is no goal skill; the app ranks profit, it does not plan levelling).
+The app analyses every recipe (no target skill). The CLI keeps `--max-skill` (default 225) to skip recipes above it.
 
-Icons in the Recipe column: ✅ ok; ⚠️ a warning (more than 3 days of supply, volatile price, a 24h move over 25%, or a loss at the TSM average sale price; Risky rows also get it); 🔒 locked.
+## Skill-up difficulty
+
+The `recipes` payload gives `skill` (the plan's requirement, = orange start; null for trainer recipes), `yellow` and `grey`. The colour is computed at the character's **actual** skill: below `skill` = "too low", then orange < `yellow` <= yellow < green < `grey` <= grey. The API has no green threshold: green starts at the midpoint of yellow and grey (assumed, Classic rule). Missing `yellow`/`grey` shows "unknown", never grey.
+
+Skill-up chance per craft: orange 100% and grey 0% (game rule, labelled `rule`); yellow/green `(grey - skill) / (grey - yellow)` (Classic formula, labelled `assumed`, not verified for Forever).
+
+Net cost per skill point = net cost of one craft / chance. The product is counted as sold on the AH (conservative price, after cut and lost deposit) only when it passes the sales filter and has at most 3 days of supply; then at most ~crafts/day (sales/day x capture share) is sellable. Otherwise it is counted as vendored (vendor price, when known) or unsold. Materials are always valued at their current lowest AH buyout, also when you gather them yourself (opportunity cost); a material with no listing makes the cost unknown, never zero.
+
+Icons in the Recipe column: ✅ ok; ⚠️ a warning (a 24h move over 25% or a loss at the TSM average sale price; Risky rows also get it); 🔒 locked and not learned.
 
 Labels carry counts; the page opens on the first non-empty tab. The "Best picks" cards use the Craft now rows.
-`place()` assigns the tab, so the app re-runs it (not the analysis) when the unlocked list changes.
+`place()` assigns the tab, difficulty and levelling cost, so the app re-runs it (not the analysis) when the unlocked or learned lists change.
 
 ## First batch size
 
@@ -139,7 +161,7 @@ detail panel shows three charts (Altair, ships with Streamlit), each with a hove
   at 0, so price moves are visible.
 - **Units listed per day** as bars, labelled "not sales".
 
-Sales are only the TSM regional figures (sold/day, sale rate), given in the caption. Drops in listed units are not read
+Sales/day (Forever AH or TSM fallback, with the TSM figure and sale rate) is given in the caption. Drops in listed units are not read
 as sales (cancels, expiries and relists look the same).
 
 ## Crafting cooldowns

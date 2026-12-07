@@ -11,24 +11,28 @@ Example:
   python craft_analyzer.py --region eu --house 113 --profession blacksmithing \
       --skill 155 --max-skill 225
 """
-import argparse, collections, gzip, json, os, re, statistics as st, sys, time, urllib.error, urllib.request, urllib.parse
+import argparse, collections, gzip, hashlib, json, os, re, statistics as st, sys, threading, time, urllib.error, urllib.request, urllib.parse
 
 BASE = "https://umbralmarket.com/api/forever/v1"
+FAH = "https://forever-ah.com/v1"  # Forever AH: per-house sold/day (free, no key, ~1 request/s, credit required)
+FAH_CREDIT = "Sales/day by Forever AH - https://forever-ah.com (Blizzard Battle.net API)"
 CREDIT = "Data by Umbral Market - https://umbralmarket.com/forever"
 ITEM_URL = "https://umbralmarket.com/forever/item/{}"
 
 
 def cache_file(path, params, cache_dir):
     q = urllib.parse.urlencode(params)
+    if len(q) > 100:  # long id lists would exceed Windows path limits
+        q = hashlib.md5(q.encode()).hexdigest()
     return os.path.join(cache_dir, (path.strip("/").replace("/", "_") + "_" + q.replace("&", "_").replace("=", "-")) + ".json")
 
 
-def fetch(path, params, cache_dir, hours, ua, refresh):
+def fetch(path, params, cache_dir, hours, ua, refresh, base=BASE):
     q = urllib.parse.urlencode(params)
     fp = cache_file(path, params, cache_dir)
     if not refresh and os.path.exists(fp) and time.time() - os.path.getmtime(fp) < hours * 3600:
         return json.load(open(fp, encoding="utf8"))
-    req = urllib.request.Request(f"{BASE}/{path}?{q}", headers={"User-Agent": ua, "Accept-Encoding": "gzip"})
+    req = urllib.request.Request(f"{base}/{path}?{q}", headers={"User-Agent": ua, "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=60) as r:
         raw = r.read()
         if r.headers.get("Content-Encoding") == "gzip":
@@ -53,10 +57,12 @@ def pct(x):
 
 CLS = {0: "consumable", 1: "container", 2: "weapon", 3: "gem", 4: "armor", 5: "reagent", 7: "trade good",
        9: "recipe", 12: "quest", 15: "misc"}
+DEMAND_HOUSE = ("Forever AH estimate for this auction house: auctions that disappeared while they still had time "
+                "left (bought OR cancelled), so it can overstate sales")
 DEMAND_SCOPE = ("TSM regional average per auction house (NOT specific to this realm/house); "
                 "an estimate, not confirmed sales")
 DEFAULTS = dict(region="eu", house=113, profession="blacksmithing", skill=0, max_skill=225, known=(),
-                unlocked=(), budget=None, lookback=30, min_days=10, min_sales=5.0, min_roi=0.30, min_profit_days=0.80,
+                unlocked=(), budget=None, lookback=14, min_days=7, min_sales=5.0, min_roi=0.30, min_profit_days=0.80,
                 price_drop=0.20, ah_cut=0.05, deposit_rate=0.30, failed_listings=1, capture_share=0.10,
                 max_tooltips=80, cache_dir="cache", cache_hours=1.0, refresh=False,
                 ua="craft-analyzer/1.0 (personal profit screener)")
@@ -92,6 +98,70 @@ def load_data(cfg):
                 cur=cur, rec=rec, hist=hist)
 
 
+def products(data):
+    return sorted({r["product"] for r in data["rec"]["recipes"] if r["product"]})
+
+
+FAH_HOURS = 6  # sold/day is a multi-day estimate and the API is slow (~20 s a call)
+_FAH_JOBS = {}  # cache dir + house -> background refresh thread
+
+
+def _cached(path, params, cache_dir):
+    """A cache file of any age, or None. Never touches the network."""
+    fp = cache_file(path, params, cache_dir)
+    try:
+        return json.load(open(fp, encoding="utf8")), time.time() - os.path.getmtime(fp)
+    except (OSError, ValueError):
+        return None, None
+
+
+def _fah_refresh(cfg, ids, d):
+    """Fetch every chunk from Forever AH into the cache. Stops at the first error (site busy): next try later."""
+    F = lambda p, q: fetch(p, q, d, 0, cfg.ua, True, FAH)
+    try:
+        key = next(h["house_key"] for h in F("houses", {}) if h["region"] == cfg.region and h["house_id"] == cfg.house)
+        for i in range(0, len(ids), 100):  # the API takes at most 100 ids per call
+            F(f"houses/{key}/market", {"ids": ",".join(map(str, ids[i:i + 100]))})
+            time.sleep(1)  # the API asks for about one request a second
+    except (OSError, ValueError, KeyError, StopIteration, urllib.error.URLError):
+        pass
+
+
+def fah_sales(cfg, ids, wait=False, refresh=True):
+    """{item id: sold/day in this house} from Forever AH, read from the cache at once (any age). When the cache is
+    missing or older than FAH_HOURS a background thread refreshes it; until then items fall back to TSM.
+    wait=True (CLI) blocks until that refresh is done."""
+    d = os.path.join(cfg.cache_dir, "fah")
+    chunks = [{"ids": ",".join(map(str, ids[i:i + 100]))} for i in range(0, len(ids), 100)]
+    houses, _ = _cached("houses", {}, d)
+    key = next((h["house_key"] for h in houses or [] if h["region"] == cfg.region and h["house_id"] == cfg.house), None)
+    ages = [_cached(f"houses/{key}/market", q, d)[1] for q in chunks] if key else [None]
+    if refresh and any(a is None or a > FAH_HOURS * 3600 for a in ages):
+        job = (d, cfg.region, cfg.house)
+        if not (_FAH_JOBS.get(job) and _FAH_JOBS[job].is_alive()):
+            _FAH_JOBS[job] = threading.Thread(target=_fah_refresh, args=(cfg, ids, d), daemon=True)
+            _FAH_JOBS[job].start()
+        if wait:
+            _FAH_JOBS[job].join()
+            return fah_sales(cfg, ids, refresh=False)  # read what the refresh got, even if it failed
+    out = {}
+    if key is None:
+        houses, _ = _cached("houses", {}, d)  # a refresh may have just written it
+        key = next((h["house_key"] for h in houses or [] if h["region"] == cfg.region and h["house_id"] == cfg.house), None)
+    for q in chunks if key else []:
+        for r in (_cached(f"houses/{key}/market", q, d)[0] or {}).get("rows", []):
+            sold = (r.get("stats") or {}).get("sold_per_day")
+            if sold is not None:
+                out[r["item"]["item_id"]] = sold
+    return out
+
+
+def fah_loading(cfg):
+    """True while a background Forever AH refresh runs for this house."""
+    t = _FAH_JOBS.get((os.path.join(cfg.cache_dir, "fah"), cfg.region, cfg.house))
+    return bool(t and t.is_alive())
+
+
 def hist_accessor(data, lookback):
     hist = data["hist"]
     days = hist["days"][-lookback:]
@@ -103,6 +173,11 @@ def hist_accessor(data, lookback):
         row = e[off + di] if e else None
         return (row[hf[field]] or None) if row else None
     return days, hp
+
+
+RECENT, SPIKE = 3, 1.25  # days in the "recent price"; cap on the sell price relative to it
+HARD = ("current_price", "profit", "budget", "skill_req")  # skill_req is added by analyze()
+RISKS = ("hist_data", "sales", "roi", "freq", "drop", "deposit_known", "conservative")  # informational only
 
 
 def evaluate(rows, cur, cfg):
@@ -132,8 +207,13 @@ def evaluate(rows, cur, cfg):
     have_cur = cost is not None and sell is not None
     m["cur_profit"] = sell * cut - cost if have_cur else None
     m["cur_sell"] = sell
-    # executable sell price: never above the historical level, so a temporary spike cannot justify a craft
-    cons_sell = min(sell, m["hist_price"]) if have_cur and m["hist_price"] else None
+    # both sides at current listings (what you pay now, what you undercut now). Spike guard: the sell price is
+    # capped at SPIKE x the median of the last RECENT days, so a one-day spike cannot justify a craft
+    # while a real trend (several days) still counts
+    recent = st.median([rv for rv, _ in rows[-RECENT:]]) if rows else None
+    m["recent_price"] = recent
+    cons_sell = (min(sell, recent * SPIKE) if recent else sell) if have_cur else None
+    m["spike"] = bool(have_cur and recent and sell > recent * SPIKE)
     m["cons_sell"] = cons_sell
     m["cons_profit"] = cons_sell * cut - cost if cons_sell is not None else None
     supply = cur.get("qty_listed", 0) / sold if sold else None
@@ -142,24 +222,30 @@ def evaluate(rows, cur, cfg):
     if cur.get("vendor") is not None:  # ASSUMPTION: deposit = rate x vendor price per failed listing
         lost = cur["vendor"] * cfg.deposit_rate * cur.get("qty", 1) * (cfg.failed_listings + (1 if (supply or 0) > 3 else 0))
     m["lost_deposit"] = lost
-    m["cons_after"] = m["cons_profit"] - lost if m["cons_profit"] is not None and lost is not None else None
+    # failed-auction cost is a risk estimate: subtracted when known, never a reason to drop the recipe
+    m["cons_after"] = m["cons_profit"] - (lost or 0) if m["cons_profit"] is not None else None
     m["cons_roi"] = m["cons_after"] / cost if m["cons_after"] is not None else None
     m["cost"] = cost
     m["sust_day"] = max(m["cons_after"], 0) * sold * cfg.capture_share if m["cons_after"] is not None else None
+    margin = m["cons_profit"] / cost if m["cons_profit"] is not None and cost else None
+    m["cur_margin"] = margin
+    # hard filters (HARD) decide eligibility; every other check is a risk indicator shown as a flag
     p = dict(
-        hist_data=len(rows) >= cfg.min_days,
         current_price=have_cur,
+        profit=margin is not None and m["cons_profit"] > 0 and margin >= cfg.min_roi,
+        budget=cfg.budget is None or (cost is not None and cost <= cfg.budget),
+        hist_data=len(rows) >= cfg.min_days,
         sales=sold >= cfg.min_sales,
         roi=m["med_roi"] is not None and m["med_roi"] >= cfg.min_roi and (m["roi7"] is None or m["roi7"] >= cfg.min_roi),
         freq=m["prof_days"] is not None and m["prof_days"] >= cfg.min_profit_days,
         drop=m["drop_med_roi"] is not None and m["drop_med_roi"] > 0 and m["drop_days"] >= cfg.min_profit_days
         and cons_sell is not None and cons_sell * (1 - cfg.price_drop) * cut - cost > 0)
-    m["pre_pass"] = all(p[k] for k in ("hist_data", "current_price", "sales", "roi", "freq"))  # worth a vendor-price lookup
+    m["pre_pass"] = p["current_price"] and p["profit"]  # worth a vendor-price lookup
     # materials must cost <= this for the recipe to survive the price-drop test at the target margin
     m["max_cost"] = cons_sell * (1 - cfg.price_drop) * cut / (1 + cfg.min_roi) if cons_sell else None
     p["deposit_known"] = lost is not None
     p["conservative"] = m["cons_after"] is not None and m["cons_after"] > 0
-    m["passes"], m["pass_all"] = p, all(p.values())
+    m["passes"], m["pass_all"] = p, all(p.get(k, True) for k in HARD)
     return m
 
 
@@ -273,16 +359,65 @@ def obtainable(row, unlocked=()):
     return "unknown"
 
 
-TABS = ("Craft now", "Needs access", "Risky")
+TABS = ("Craft now", "Learn recipes", "Future opportunities", "Risky")
 
 
-def place(row, skill, unlocked=(), side=None):
-    """Set obtainable, hidden and tab on one analyze() row. Cheap, so the UI can redo it when 'unlocked' changes."""
+def difficulty(skill, req, yellow, grey):
+    """Skill-up colour at the character's actual skill, from the API's skill/yellow/grey thresholds.
+    'too low' = below the recipe item's requirement; 'unknown' = thresholds missing (never default to grey).
+    The API has no green threshold: green starts at the midpoint of yellow and grey (ASSUMPTION, Classic rule)."""
+    if yellow is None or grey is None:
+        return "unknown"
+    if req is not None and skill < req:
+        return "too low"
+    return "orange" if skill < yellow else "yellow" if skill < (yellow + grey) / 2 else "green" if skill < grey else "grey"
+
+
+def skillup_chance(color, skill, yellow, grey):
+    """(chance per craft, basis). Orange = always, grey = never (game rule); yellow/green use the Classic
+    formula (grey - skill) / (grey - yellow), an ASSUMPTION not verified for Forever."""
+    if color == "orange":
+        return 1.0, "rule"
+    if color in ("grey", "too low"):
+        return 0.0, "rule"
+    if color in ("yellow", "green") and grey > yellow:
+        return max(0.0, min(1.0, (grey - skill) / (grey - yellow))), "assumed"
+    return None, "unknown"
+
+
+def level_cost(row, chance):
+    """(net cost per skill point in copper, basis). Negative = the craft earns money while levelling.
+    Sold on the AH only when demand and supply allow; otherwise the product is vendored (or assumed unsold)."""
+    if not chance or row["cost"] is None:
+        return None, ""
+    absorbs = row["passes"]["sales"] and (row["supply_days"] or 0) <= 3 and row["cons_after"] is not None
+    if absorbs:
+        net, basis = -row["cons_after"], f"AH sale, max ~{row['crafts_day']:.1f}/day"
+    elif row.get("vendor"):
+        net, basis = row["cost"] - row["vendor"] * row["qty_made"], "market can't absorb: vendored"
+    else:
+        net, basis = row["cost"], "market can't absorb: assumed unsold"
+    return net / chance, basis
+
+
+def place(row, skill, unlocked=(), side=None, known=()):
+    """Set learned, difficulty, levelling cost, obtainable, hidden and tab on one analyze() row.
+    Cheap, so the UI can redo it when skill-independent inputs (unlocked, learned) change."""
+    known = {str(k).lower() for k in known}
     row["obtainable"] = obtainable(row, unlocked)
     row["hidden"] = bool(side and row.get("side") and row["side"] not in ("both", side.lower()))
-    if row["pass_all"]:
-        row["tab"] = "Craft now" if row["obtainable"] == "yes" and row["req_bound"] <= skill else "Needs access"
-    elif not row["listed"] or (row["med_roi"] is not None and row["med_roi"] > 0):
+    # trainer recipes count as learned: any trainer teaches them once the skill is reached
+    row["learned"] = row["access"] == "trainer" or row["recipe"].lower() in known or str(row["recipe_id"]) in known
+    within = row["req_bound"] is not None and row["req_bound"] <= skill
+    row["difficulty"] = difficulty(skill, row["req"], row["yellow"], row["grey"])
+    row["skillup"], row["skillup_basis"] = skillup_chance(row["difficulty"], skill, row["yellow"], row["grey"])
+    row["cost_per_point"], row["level_basis"] = level_cost(row, row["skillup"]) if row["learned"] and within else (None, "")
+    row["level"] = row["cost_per_point"] is not None
+    if row["pass_all"] and not within:
+        row["tab"] = "Future opportunities"
+    elif row["pass_all"]:
+        row["tab"] = "Craft now" if row["learned"] else "Learn recipes"
+    elif within and (not row["listed"] or (row["med_roi"] is not None and row["med_roi"] > 0)):
         row["tab"] = "Risky"
     else:
         row["tab"] = None
@@ -322,7 +457,10 @@ def analyze(data, cfg):
                 cost = None
                 break
             cost += mp * q
-        c = dict(cost=cost, sell=pc["minp"] * r["qty"] if listed else None, sold=(pc or {}).get("sold_per_day") or 0,
+        house_sold = data.get("fah_sold", {}).get(pid)
+        tsm_sold = (pc or {}).get("sold_per_day")
+        c = dict(cost=cost, sell=pc["minp"] * r["qty"] if listed else None,
+                 sold=house_sold if house_sold is not None else tsm_sold or 0,
                  qty_listed=(pc or {}).get("qty", 0), qty=r["qty"], vendor=None)
         m = evaluate(rows, c, cfg)
         recipe_item = r["taught_by"][0] if r["taught_by"] else None
@@ -363,6 +501,8 @@ def analyze(data, cfg):
             flags.append("EXPERIMENTAL: no current listings")
         if cd:
             flags.append(f"cooldown {cd['hours']:g} h")
+        if m["spike"]:
+            flags.append("price spike: sell capped")
         if m["supply_days"] and m["supply_days"] > 3:
             flags.append("crowded (>3d supply)")
         if m["price_cv"] and m["price_cv"] > 0.5:
@@ -383,7 +523,9 @@ def analyze(data, cfg):
             reagents=[(rid, (cur.get(rid) or {}).get("name", f"#{rid}"), q, (cur.get(rid) or {}).get("minp"),
                        (cur.get(rid) or {}).get("qty")) for rid, q in r["reagents"]],
             flags=flags, batch=batch, listed=listed, auctions=(pc or {}).get("n", 0),
-            qty_listed=c["qty_listed"], demand_scope=DEMAND_SCOPE, **acc, **m), cfg.skill, cfg.unlocked, data.get("faction")))
+            qty_listed=c["qty_listed"], vendor=c["vendor"], tsm_sold=tsm_sold,
+            demand_scope=DEMAND_HOUSE if house_sold is not None else DEMAND_SCOPE, **acc, **m), cfg.skill, cfg.unlocked,
+            data.get("faction"), cfg.known))
     return out, dict(skipped)
 
 
@@ -416,7 +558,7 @@ def main():
     a.add_argument("--budget", type=float, help="gold available for the first batch")
     for k in ("min-sales", "min-roi", "min-profit-days", "price-drop", "ah-cut", "deposit-rate", "capture-share"):
         a.add_argument("--" + k, type=float, default=DEFAULTS[k.replace("-", "_")])
-    a.add_argument("--lookback", type=int, default=30)
+    a.add_argument("--lookback", type=int, default=14)
     a.add_argument("--refresh", action="store_true")
     a.add_argument("--top", type=int, default=8)
     a.add_argument("--json")
@@ -428,12 +570,18 @@ def main():
                    **{k: getattr(A, k) for k in ("min_sales", "min_roi", "min_profit_days", "price_drop", "ah_cut",
                                                  "deposit_rate", "capture_share")})
     data = load_data(cfg)
+    data["fah_sold"] = fah_sales(cfg, products(data), wait=True)
     out, skipped = analyze(data, cfg)
     print(f"{data['label']} (house {cfg.house}) | scan {time.strftime('%Y-%m-%d %H:%M', time.gmtime(data['scan_ts']))} UTC"
           f" | {len(out)} recipes analysed, skipped {skipped}\n[{CREDIT}]")
     strict = all(getattr(cfg, k) == DEFAULTS[k] for k in ("min_roi", "min_sales", "min_profit_days", "price_drop"))
     print(f"Filters: {'Strict preset (the app defaults to Balanced: --min-roi 0.15 --min-sales 2 --min-profit-days 0.6 --price-drop 0.1)' if strict else 'custom'}")
-    print(f"Sales/day = {DEMAND_SCOPE}. Capture = ASSUMPTION ({cfg.capture_share:.0%} of that), not predicted income.\n")
+    print(f"Sales/day = {DEMAND_HOUSE} where available, else {DEMAND_SCOPE}. Capture = ASSUMPTION ({cfg.capture_share:.0%} of that), not predicted income.\n")
+    lvl = sorted([x for x in out if x["level"] and not x["hidden"]], key=lambda x: x["cost_per_point"])
+    print(f"== Level profession ({len(lvl)}) ==")
+    for x in lvl[:A.top]:
+        print(f"  {x['recipe'][:30]:30} {x['difficulty']:6} skill-up {pct(x['skillup'])} ({x['skillup_basis']}) "
+              f"| net cost/point {gold(x['cost_per_point'])} | {x['level_basis']}")
     for tab in TABS:
         rows = sorted([x for x in out if x["tab"] == tab and not x["hidden"]], key=lambda x: -(x["sust_day"] or 0))
         print(f"== {tab} ({len(rows)}) ==")
@@ -445,6 +593,8 @@ def main():
     if A.json:
         json.dump({"credit": CREDIT, "results": out}, open(A.json, "w"), indent=1, default=str)
     print(CREDIT)
+    if data["fah_sold"]:
+        print(FAH_CREDIT)
 
 
 if __name__ == "__main__":

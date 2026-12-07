@@ -18,8 +18,8 @@ Why: early MCP results used current prices, which are noisy and easy to fool (Ph
 **4. Historical = market value (`mkt`); current = lowest buyout (`minp`).**
 Why: the lowest listing can be a single outlier, so history uses the cheapest-15% average. But the price you can actually buy or sell at today is the lowest buyout, so current checks use that. The two were deliberately kept separate and labelled.
 
-**5. Conservative sell price = min(current, historical).**
-Why: the Green Iron Boots regression (cost 50.94 silver, usual price 35.96 silver, temporary spike). A spike must never justify crafting. This single rule is covered by a unit test.
+**5. Sell price = min(current, 1.25 x last-3-day median); materials at current.**
+Why: the Green Iron Boots regression (cost 50.94 silver, usual price 35.96 silver, temporary spike): a spike must never justify crafting. Changed from min(current, 30-day median) because that priced materials today but the product a month ago, rejecting crafts in a rising market (checked against WoWFAH and AHledger for EU PvP Horde). Both rules are covered by unit tests.
 
 **6. Price-drop test.**
 Why: other crafters undercut. A margin that vanishes after a 10 to 20% lower price is not a margin. The user asked for 20% (Strict preset); Balanced uses 10%.

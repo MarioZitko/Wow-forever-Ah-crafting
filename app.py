@@ -20,8 +20,9 @@ PROFESSIONS = ["alchemy", "blacksmithing", "cooking", "enchanting", "engineering
 G = 10000  # copper per gold
 DEFAULT_CHAR = dict(region="eu", house=113, profession="blacksmithing", skill=155, budget=50.0,
                     preset="Balanced", min_roi=15, min_sales=2.0, min_profit_days=60, price_drop=10, deposit_rate=30,
-                    failed_listings=1, capture_share=10, lookback=30, unlocked=[],
-                    show_locked=True)
+                    failed_listings=1, capture_share=10, lookback=14, unlocked=[],
+                    known=[])
+MAX_SKILL = 999  # no skill cap: you keep levelling, so every recipe above your skill is a future option
 NEW = "+ New character"
 
 st.set_page_config(page_title="Craft Profit Dashboard", layout="wide")
@@ -30,8 +31,8 @@ FILTERS = ("min_roi", "min_sales", "min_profit_days", "price_drop")
 WHY = dict(hist_data="too little price history", current_price="no current price", sales="low sales",
            roi="low profit margin", freq="not profitable most days", drop="loses money if price drops",
            deposit_known="deposit unknown", conservative="loses money at a safe sell price",
-           skill_req="skill requirement unknown")
-WARN = ("crowded", "volatile", "24h move", "loses money at avg")
+           skill_req="skill requirement unknown", profit="below min profit margin", budget="over budget")
+WARN = ("crowded", "volatile", "24h move", "loses money at avg", "price spike")
 
 
 def load_settings():
@@ -108,7 +109,7 @@ with st.sidebar:
     now = next((k for k, v in mk.items() if v == (ss.region, ss.house)), labels[0])
     ss.region, ss.house = mk[st.selectbox("Market", labels, index=labels.index(now))]
     ss.profession = st.selectbox("Profession", PROFESSIONS, index=PROFESSIONS.index(ss.profession))
-    ss.skill = st.number_input("Skill", 0, 300, ss.skill, help="Recipes above this skill are left out")
+    ss.skill = st.number_input("Skill", 0, 300, ss.skill)
     ss.budget = st.number_input("Budget (gold)", 0.0, 1e6, float(ss.budget), 10.0, help="0 = no limit")
     picky = st.container()  # filled after the Filters expander, so it reflects this run's slider values
     with st.expander("Assumptions"):
@@ -116,9 +117,13 @@ with st.sidebar:
         ss.failed_listings = st.number_input("Lost listings per craft", 0, 10, ss.failed_listings)
         ss.capture_share = st.slider("Market capture %", 1, 100, ss.capture_share,
                                      help="Share of the regional sales estimate you expect to make")
-        ss.lookback = st.select_slider("History window (days)", [14, 30, 60, 90], ss.lookback)
+        ss.lookback = st.select_slider("History window (days)", [7, 14, 30, 60, 90], ss.lookback,
+                                     help="Days of history for the charts and risk warnings. Profit uses current prices.")
     with st.expander("Filters"):
-        ss.min_roi = st.slider("Min profit margin (%)", 0, 300, ss.min_roi)
+        ss.min_roi = st.slider("Min profit margin (%)", 0, 300, ss.min_roi,
+                               help="Hard filter, with budget, skill and access. Profit at the current safe sell price "
+                                    "after the AH cut, before deposits.")
+        st.caption("Risk warnings only (never hide a recipe):")
         ss.min_sales = st.number_input("Min est. sales/day", 0.0, 1000.0, float(ss.min_sales))
         ss.min_profit_days = st.slider("Profitable on at least (% of days)", 0, 100, ss.min_profit_days)
         ss.price_drop = st.slider("Still profit if price drops (%)", 0, 60, ss.price_drop)
@@ -131,12 +136,13 @@ with st.sidebar:
         ss.update(zip(FILTERS, PRESETS[pick]), preset=pick)
         st.rerun()
 
-cfg = ca.make_cfg(region=ss.region, house=ss.house, profession=ss.profession, skill=ss.skill, max_skill=ss.skill,
+cfg = ca.make_cfg(region=ss.region, house=ss.house, profession=ss.profession, skill=ss.skill, max_skill=MAX_SKILL,
                   budget=ss.budget * G if ss.budget else None, lookback=ss.lookback,
                   min_roi=ss.min_roi / 100, min_sales=ss.min_sales, min_profit_days=ss.min_profit_days / 100,
                   price_drop=ss.price_drop / 100, deposit_rate=ss.deposit_rate / 100,
                   failed_listings=ss.failed_listings, capture_share=ss.capture_share / 100, cache_dir=CACHE)
-data = get_data(ss.region, ss.house, ss.profession, ss.lookback, ss.bust)
+data = dict(get_data(ss.region, ss.house, ss.profession, ss.lookback, ss.bust))
+data["fah_sold"] = ca.fah_sales(cfg, ca.products(data))  # from disk at once; refreshes in the background when old
 
 with st.sidebar:
     with st.expander("Profile & data"):
@@ -167,13 +173,15 @@ with st.sidebar:
         if LOCAL and st.button("Refresh prices", disabled=age < 600, help="Available 10 min after a fetch; source updates hourly"):
             ss.bust += 1
             st.rerun()
-    st.markdown("[Data by Umbral Market](https://umbralmarket.com/forever)")
+    st.markdown("[Data by Umbral Market](https://umbralmarket.com/forever)" + (
+        " · [Sales/day by Forever AH](https://forever-ah.com) (Blizzard Battle.net API)" if data["fah_sold"] else ""))
 
 
 @st.cache_data(ttl=3600, max_entries=100, show_spinner="Analysing recipes (first time also fetches tooltips)...")
-def run_analysis(cfg_json, bust):
+def run_analysis(cfg_json, bust, fah_json):
     c = ca.make_cfg(**json.loads(cfg_json))
-    return ca.analyze(get_data(c.region, c.house, c.profession, c.lookback, bust), c)
+    fah = {int(k): v for k, v in json.loads(fah_json).items()}
+    return ca.analyze(dict(get_data(c.region, c.house, c.profession, c.lookback, bust), fah_sold=fah), c)
 
 
 def usual(item):
@@ -186,21 +194,29 @@ def watch_add(item, name, target):
     save_settings(S)
 
 
-out, skipped = run_analysis(json.dumps(vars(cfg), sort_keys=True), ss.bust)
+out, skipped = run_analysis(json.dumps(vars(cfg), sort_keys=True), ss.bust, json.dumps(data["fah_sold"], sort_keys=True))
+
+
+@st.fragment(run_every=15)
+def fah_watch():
+    """While Forever AH loads in the background, check every 15 s and redraw the page once it is done."""
+    if not ca.fah_loading(cfg):
+        st.rerun(scope="app")
+    st.caption("⏳ Loading sales/day for this auction house from Forever AH in the background (the site is slow, "
+               "about 2 min). Until then rows use the TSM regional estimate; the page updates by itself.")
+
+
+if ca.fah_loading(cfg):
+    fah_watch()
 st.title(f"{data['label']} - {cfg.profession.title()} - {ss.char_name}")
 
-fc1, fc2, fc3 = st.columns([3, 2, 1.4], vertical_alignment="bottom")
+fc1, fc2 = st.columns([3, 2], vertical_alignment="bottom")
 q = fc1.text_input("Search recipe, item or material", placeholder="e.g. sterling, mithril, bar").strip().lower()
 reps = sorted({x["rep_faction"] for x in out if x["rep_faction"] and not x["hidden"]})
 ss.unlocked = fc2.multiselect("Reputations I have unlocked", reps, [u for u in ss.unlocked if u in reps],
                               help="Recipes that need one of these count as unlocked (no 🔒)")
-ss.show_locked = fc3.toggle("🔒 Locked", ss.show_locked,
-                            help="Also list recipes that pass all filters but need a reputation, a recipe of unknown "
-                                 "source (bind on pickup, not on the AH) or a specialisation")
-for x in out:  # cheap re-placement, so unlocking does not rerun the analysis
-    ca.place(x, cfg.skill, ss.unlocked, data["faction"])
-    if x["tab"] == "Needs access" and ss.show_locked:
-        x["tab"] = "Craft now"
+for x in out:  # cheap re-placement, so unlocking or learning does not rerun the analysis
+    ca.place(x, cfg.skill, ss.unlocked, data["faction"], ss.known)
 out = [x for x in out if not x["hidden"]]
 
 # settings are saved automatically
@@ -215,53 +231,65 @@ hits = [(w["name"], data["cur"].get(int(k), {}).get("minp"), w["target"]) for k,
 if hits:
     st.success("Price alert - buy now: " + ", ".join(f"{n} at {ca.gold(p)} (target {ca.gold(t)})" for n, p, t in hits))
 good = sorted([x for x in out if x["tab"] == "Craft now"], key=lambda x: -(x["sust_day"] or 0))
-gated = sum(x["tab"] == "Needs access" for x in out)
+gated = sum(x["tab"] == "Learn recipes" for x in out)
 if good:
     st.success(f"{len(good)} recipes pass your filters. Best picks:")
     for col, x in zip(st.columns(min(3, len(good))), good):
         col.metric(x["recipe"], f"{ca.gold(x['sust_day'])} / day (est.)",
-                   f"{ca.gold(x['cons_after'])} / craft · {ca.pct(x['med_roi'])} margin")
+                   f"{ca.gold(x['cons_after'])} / craft · {ca.pct(x['cur_margin'])} margin")
 elif gated:
-    st.info(f"{gated} recipes pass your filters but are locked (reputation or unknown recipe source). "
-            "Turn on the 🔒 Locked switch to list them.")
+    st.info(f"{gated} recipes pass your filters but you have not learned them yet. See the Learn recipes tab, "
+            "or click a recipe there and switch on 'I have learned this plan'.")
 else:
     st.warning("Nothing passes these filters. Try 'Relaxed' in the sidebar, or look at the Risky tab.")
     fails = {}
     for x in out:
-        for k, v in x["passes"].items():
-            if not v and x["listed"]:
+        for k in ca.HARD:
+            if not x["passes"].get(k, True) and x["listed"]:
                 fails[WHY[k]] = fails.get(WHY[k], 0) + 1
     st.caption("Recipes held back by: " + ", ".join(f"{k} ({v})" for k, v in sorted(fails.items(), key=lambda t: -t[1])))
 with st.popover("How these numbers are made"):
-    st.markdown(f"- **Sales/day** = {ca.DEMAND_SCOPE}.\n"
-                "- **Profit/craft** uses the conservative sell price (the lower of lowest buyout and the usual "
-                "market value), after the 5% AH cut and an assumed lost deposit.\n"
+    st.markdown(f"- **Sales/day** = {ca.DEMAND_HOUSE} ({len(data['fah_sold'])} items). Items it lacks, or when "
+                f"Forever AH is unreachable, use the {ca.DEMAND_SCOPE}.\n"
+                f"- **Profit/craft** = current lowest buyout of the product minus materials at their current lowest "
+                f"buyouts (same basis on both sides), after the 5% AH cut and an assumed lost deposit (when the vendor price is known). "
+                f"Spike guard: the sell price counts at most {ca.SPIKE:g}x its median of the last {ca.RECENT} days.\n"
+                "- **Hard filters:** budget (material cost per craft), skill, recipe access and the minimum profit "
+                "margin. Sales, price history, supply, price-drop resistance and lost deposits are **risk warnings** "
+                "(Risks column, ⚠️), never a reason to hide a recipe.\n"
                 f"- **Profit/day (est.)** = profit/craft x sales/day x your assumed capture share ({ss.capture_share}%). "
-                "A ranking aid, not a prediction.\n"
+                "A ranking aid, not a prediction; the capture share never decides which recipes are shown.\n"
                 "- **Access** comes from the recipe item's tooltip (binding, reputation, specialisation). "
                 "Vendor and zone notes come from `recipe_sources.json`, not from the API.\n"
                 f"- Skipped: {skipped}.")
 
 
 def skill_text(x):
-    """Requirement plus the skill-up colour at your skill (or at the requirement, if you are below it)."""
-    req, y, g = x["req_bound"], x["yellow"], x["grey"]
-    if req is None or y is None or g is None:
-        return "" if req is None else str(req)
-    at = max(cfg.skill, req)
-    col = "orange" if at < y else "yellow" if at < (y + g) / 2 else "green" if at < g else "grey"
-    return f"{req} {col}"
+    """Requirement (<= for trainer upper bounds) plus the skill-up colour at your actual skill."""
+    req = "?" if x["req_bound"] is None else f"{'' if x['req'] is not None else '<='}{x['req_bound']}"
+    if x["req_bound"] is not None and x["req_bound"] > cfg.skill:
+        return f"{req} (+{x['req_bound'] - cfg.skill})"  # skill points still to level
+    return f"{req} {x['difficulty']}"
+
+
+def skillup_text(x):
+    return "unknown" if x["skillup"] is None else f"{x['skillup'] * 100:.0f}% ({x['skillup_basis']})"
+
+
+def risks(x):
+    """Risk indicators of a row: failed informational checks plus market warnings."""
+    return [WHY[f] for f in x["flags"] if f in ca.RISKS] + [f for f in x["flags"] if f.startswith(WARN)]
 
 
 def icon(x):
-    if x["pass_all"] and x["obtainable"] != "yes":
+    if x["pass_all"] and not x["learned"] and x["obtainable"] != "yes":
         return "🔒"
-    if x["tab"] in (None, "Risky") or any(f.startswith(WARN) for f in x["flags"]):
+    if x["tab"] in (None, "Risky") or risks(x):
         return "⚠️"
     return "✅"
 
 
-GOLD = ("Profit/day (est.)", "Profit/craft", "Profit at avg sale", "Profit now", "Lost deposit", "Recipe cost")
+GOLD = ("Cost/skill point", "Profit/day (est.)", "Profit/craft", "Profit at avg sale", "Profit now", "Lost deposit", "Recipe cost")
 FMT = {**{c: "%.2f g" for c in GOLD}, "Margin": "%.0f%%", "ROI after drop": "%.0f%%", "Sales/day": "%.1f",
        "Supply (days)": "%.1f", "Crafts/day": "%.2f", "Sale rate": "%.2f"}
 
@@ -272,14 +300,16 @@ def frame(rows, wide):
     d = []
     for x in rows:
         r = {"Recipe": f"{icon(x)} {x['recipe']}", "Access": ca.access_text(x), "Skill": skill_text(x),
-             "Profit/day (est.)": g(x["sust_day"]), "Profit/craft": g(x["cons_after"]), "Margin": pc(x["med_roi"]),
-             "Sales/day": x["demand_day"], "Supply (days)": x["supply_days"]}
+             "Profit/day (est.)": g(x["sust_day"]), "Profit/craft": g(x["cons_after"]), "Margin": pc(x["cur_margin"]),
+             "Sales/day": x["demand_day"], "Supply (days)": x["supply_days"], "Risks": "; ".join(risks(x)),
+             "Skill-up chance": skillup_text(x), "Cost/skill point": g(x["cost_per_point"])}
         if wide:
             r.update({"Start with": x["batch"], "Crafts/day": x["crafts_day"], "Sale rate": x["sale_rate"],
                       "Profit at avg sale": g(x["avg_sale_profit"]), "Type": x["category"], "Item level": x["ilvl"],
                       "Req. level": x["req_level"], "ROI after drop": pc(x["drop_med_roi"]),
                       "Profit now": g(x["cur_profit"]), "Lost deposit": g(x["lost_deposit"]),
                       "Recipe cost": g(x["recipe_price"]), "Verdict": x["tab"] or "Rejected",
+                      "Levelling basis": x["level_basis"],
                       "Notes": "; ".join(WHY.get(f, f) for f in x["flags"])})
         d.append(r)
     df = pd.DataFrame(d)
@@ -303,9 +333,9 @@ def explain(r):
                    f"(+{(r['cost'] / r['med_cost'] - 1) * 100:.0f}%). Waiting for material prices to fall may fix this.")
     if r["max_cost"] and r["cost"] and r["cost"] > r["max_cost"]:
         why.append(f"Needs materials at or below {ca.gold(r['max_cost'])} to pass the margin and price-drop tests.")
-    if r["cur_sell"] and r["hist_price"] and r["cur_sell"] > r["hist_price"] * 1.3:
-        why.append(f"Lowest buyout {ca.gold(r['cur_sell'])} is far above the usual {ca.gold(r['hist_price'])}; "
-                   "I only count the usual price.")
+    if r["spike"]:
+        why.append(f"Lowest buyout {ca.gold(r['cur_sell'])} is a spike over the last {ca.RECENT} days "
+                   f"({ca.gold(r['recent_price'])}); I count at most {ca.gold(r['cons_sell'])}.")
     if not r["passes"]["sales"] and r["listed"]:
         why.append(f"Low demand: ~{r['demand_day']:.1f} sales/day (regional estimate, below your {cfg.min_sales:g} minimum).")
     if r["supply_days"] and r["supply_days"] > 3:
@@ -332,8 +362,13 @@ def access_lines(r):
         refs = [u for u in (r["source_ref"], r.get("vendor_ref")) if u]
         out.append(f"{r['source_note']} (reported by " + ", ".join(
             f"[{urlparse(u).netloc}]({u})" for u in dict.fromkeys(refs)) + ", not from the API)")
-    if skill_text(r).endswith("grey"):
+    if r["difficulty"] == "grey":
         out.append("Grey at your skill: gives no skill-ups, profit only.")
+    elif r["difficulty"] == "unknown":
+        out.append("Skill-up thresholds missing in the API: difficulty unknown.")
+    elif r["difficulty"] in ("yellow", "green"):
+        out.append(f"Skill-up chance {skillup_text(r)}: the yellow/green formula is the Classic rule, not verified "
+                   "for Forever; the green threshold is estimated (API gives only yellow and grey).")
     return out
 
 
@@ -383,6 +418,12 @@ def price_chart(df, avg):
 
 def detail(r):
     st.subheader(r["recipe"])
+    if r["access"] != "trainer":  # trainer recipes always count as learned
+        k = str(r["recipe_id"])
+        if st.toggle("I have learned this plan", r["learned"], key=f"learn{k}",
+                     help="Learned plans move to Craft now and Level profession. Saved with your character.") != r["learned"]:
+            ss.known = [x for x in ss.known if x not in (k, r["recipe"])] if r["learned"] else ss.known + [k]
+            st.rerun(scope="app")  # whole page, so every tab re-sorts the recipe
     st.markdown(f"Makes [{r['pname']}]({ca.ITEM_URL.format(r['product'])}) x{r['qty_made']} · {r['category']}"
                 + (f" · item level {r['ilvl']}" if r["ilvl"] else "") + (f" · requires level {r['req_level']}" if r["req_level"] else "")
                 + f" · skill {r['req'] if r['req'] is not None else '<= ' + str(r['req_bound']) + ' (trainer; exact req unknown)'}"
@@ -396,7 +437,7 @@ def detail(r):
                 help="At TSM's regional average sale price. Information only; not used by any check.")
     m[4].metric("Supply (days)", "n/a" if r["supply_days"] is None else f"{r['supply_days']:.1f}")
     m[5].metric("Start with", r["batch"])
-    st.caption(f"Profit now {ca.gold(r['cur_profit'])} · margin {ca.pct(r['med_roi'])}, after a price drop "
+    st.caption(f"Profit now {ca.gold(r['cur_profit'])} · margin {ca.pct(r['cur_margin'])} (usual {ca.pct(r['med_roi'])}), after a price drop "
                f"{ca.pct(r['drop_med_roi'])} · lost deposit {ca.gold(r['lost_deposit'])} · recipe cost "
                f"{ca.gold(r['recipe_price'])}")
     if r["tab"] in (None, "Risky"):
@@ -426,10 +467,11 @@ def detail(r):
         st.altair_chart(top, width="stretch", height=250)
         st.altair_chart(bars, width="stretch", height=150)
     st.caption(f"Sale value = market price x {r['qty_made']} after the 5% AH cut, before deposits. "
-               f"TSM regional: ~{r['demand_day']:.1f} sold/day per house, sale rate {ca.pct(r['sale_rate'])}. "
+               f"Sales/day used: ~{r['demand_day']:.1f} ({r['demand_scope'].split(':')[0].split(';')[0]}); "
+               f"TSM regional ~{r['tsm_sold'] or 0:.1f}/day per house, sale rate {ca.pct(r['sale_rate'])}. "
                f"Bars are units listed, not sales (there is no sales history). Now {r['qty_listed']} units in "
                f"{r['auctions']} auctions; lowest buyout {ca.gold(r['cur_sell'])}, usual {ca.gold(r['hist_price'])}, "
-               f"conservative price used {ca.gold(r['cons_sell'])}.")
+               f"last 3 days {ca.gold(r['recent_price'])}, sell price used {ca.gold(r['cons_sell'])}.")
 
     n = max(r["batch"], 1)
     st.markdown(f"**Shopping list** for {n} craft(s) at current lowest buyouts (depth beyond the cheapest listing is unknown)")
@@ -455,19 +497,23 @@ def detail(r):
 
 
 hit = lambda x: not q or q in x["recipe"].lower() or q in x["pname"].lower() or any(q in rg[1].lower() for rg in x["reagents"])
-SORTS = {"Profit/day": "sust_day", "Profit/craft": "cons_after", "Margin": "med_roi"}
+SORTS = {"Profit/day": "sust_day", "Profit/craft": "cons_after", "Margin": "cur_margin"}
 
 
 @st.fragment
 def show(key, note):
-    rows = [x for x in out if (x["tab"] == key or key == "All") and hit(x)]
+    lv = key == "Level profession"
+    rows = [x for x in out if (x["level"] if lv else x["tab"] == key or key == "All") and hit(x)]
     st.caption(note)
     c1, c2, c3 = st.columns([3, 2, 2])
-    by = SORTS[c1.segmented_control("Sort by", list(SORTS), default="Profit/day", key=f"sort{key}") or "Profit/day"]
+    fut = key == "Future opportunities"
+    by = "cost_per_point" if lv else "req_bound" if fut else SORTS[c1.segmented_control("Sort by", list(SORTS), default="Profit/day",
+                                                                    key=f"sort{key}") or "Profit/day"]
     wide = c2.checkbox("More columns", key=f"wide{key}")
     if key == "Risky" and not q and not c3.checkbox("Also show items nobody is selling", False, key="exp"):
         rows = [x for x in rows if x["listed"]]
-    rows.sort(key=lambda x: (x[by] is None, -(x[by] or 0), -(x["med_roi"] or -9)))
+    sign = 1 if lv or fut else -1  # levelling: cheapest point first; future: closest skill first
+    rows.sort(key=lambda x: (x[by] is None, sign * (x[by] or 0), -(x["med_roi"] or -9)))
     if not rows:
         st.info("Nothing here with the current filters.")
         return
@@ -476,18 +522,27 @@ def show(key, note):
     cc["Recipe"] = st.column_config.TextColumn(pinned=True)
     ev = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                       key=f"df{key}", column_config=cc)
-    if ev.selection.rows:
+    if ev.selection.rows and ev.selection.rows[0] < len(rows):  # a learned plan may just have left this tab
         detail(rows[ev.selection.rows[0]])
     else:
         st.caption("Click a row for price & supply, access, materials and a shopping list.")
 
 
-TABDEF = [("Craft now", "Pass all filters at your skill. ✅ ok · ⚠️ warning: crowded, volatile price, big 24h move or "
-                        "loses money at the average sale price (details when you click the row) · 🔒 needs a "
-                        "reputation or a recipe of unknown source."),
-          ("Risky", "Fail at least one filter but were historically profitable, or have no listings. Not recommended."),
+share = f"Profit/day = profit/craft x estimated sales/day in this house x your assumed {ss.capture_share}% market share."
+TABDEF = [("Craft now", "Learned recipes at your skill, within budget and above your minimum margin. ✅ no warnings · "
+                        "⚠️ see the Risks column (low sales, thin history, crowded, volatile, fails the price-drop "
+                        f"test...). {share}"),
+          ("Learn recipes", "Pass the hard filters at your skill, but the plan is not marked learned (click the row, then switch on 'I have learned this plan'). 🔒 = needs a "
+                            "reputation, a specialisation or a plan of unknown source."),
+          ("Level profession", "Learned recipes that still give skill-ups, cheapest net cost per skill point first "
+                               "(negative = earns gold). Sold on the AH only up to what the market absorbs; otherwise "
+                               "vendored or assumed unsold. Orange/grey chances are game rules, yellow/green assumed."),
+          ("Future opportunities", "Profitable recipes you unlock by levelling, closest first. Skill shows the points still needed (+N)."),
+          ("Risky", "Within your skill but fail a hard filter (margin, budget or no current price), yet were "
+                    "historically profitable or have no listings. Not recommended right now."),
           ("All", "Every recipe, including rejected ones. Use the search box to find a specific item.")]
-cnt = {k: sum((x["tab"] == k or k == "All") and hit(x) for x in out) for k, _ in TABDEF}
+cnt = {k: sum((x["level"] if k == "Level profession" else x["tab"] == k or k == "All") and hit(x) for x in out)
+       for k, _ in TABDEF}
 labels = [f"{'All / Search' if k == 'All' else k} ({cnt[k]})" for k, _ in TABDEF]
 labels.append(f"Price Alerts ({len(hits)} ready)" if hits else "Price Alerts")
 first = next((lab for lab, (k, _) in zip(labels, TABDEF) if cnt[k]), labels[0])

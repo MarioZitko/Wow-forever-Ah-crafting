@@ -7,16 +7,15 @@ Data by [Umbral Market](https://umbralmarket.com/forever) (free API, no key). No
 
 ## What it does
 
-- Pick market (EU/US, any realm type and faction), profession and current skill. Only recipes up to that skill count: this is a profit tool, not a levelling planner.
-- Ranks every recipe of a profession on **historical** profit (daily material cost vs. daily sale value, after the 5% AH cut), not on a single price snapshot.
+- Pick market (EU/US, any realm type and faction), profession and current skill. Recipes above your skill show under Future opportunities; learned recipes that still give skill-ups under Level profession.
+- Hard filters: budget, skill, recipe access and a minimum profit margin. Sales volume, price history, supply, price-drop resistance and lost deposits are risk warnings (Risks column, ⚠️), never exclusions.
 - Conservative by design:
   - sells at the *lower* of the current lowest buyout and the historical level, so price spikes don't fool it;
-  - must stay profitable after a configurable price drop;
-  - subtracts estimated lost deposits;
+  - subtracts estimated lost deposits when the vendor price is known;
   - never recommends a craft when a current price is missing (unknown is never treated as zero).
-- Tabs: **Craft now**, **Risky**, **All / Search**, **Price Alerts**. The page opens on the first non-empty tab.
+- Tabs: **Craft now**, **Learn recipes**, **Level profession**, **Future opportunities**, **Risky**, **All / Search**, **Price Alerts**. The page opens on the first non-empty tab.
 - Ranked by **Profit/day (est.)**; the grid shows 8 columns in gold (`0.27 g` = 27 silver), with a "More columns" switch.
-- Recipe access (trainer, AH, reputation, bind-on-pickup, specialisation) is read from the recipe item's tooltip. Recipes that need a reputation or a recipe of unknown source show with 🔒 in Craft now; a switch hides them, and ticking a reputation as unlocked removes the lock.
+- Recipe access (trainer, AH, reputation, bind-on-pickup, specialisation) is read from the recipe item's tooltip. Plans count as craftable only once marked learned (click the recipe row, switch on "I have learned this plan"); until then they are in Learn recipes (🔒 when they need a reputation or come from an unknown source).
 - Click a recipe for a Price & supply chart, profit at the TSM average sale price, material costs vs. usual price, a shopping list, how to get the recipe and a plain-English "why not recommended".
 - **Price alerts**: watch materials and get a banner when they drop to your target.
 - Presets (Strict / Balanced / Relaxed; "Custom" once you edit a filter), character profiles, automatic local settings save.
@@ -52,7 +51,7 @@ python test_app.py                          # headless UI smoke test (uses a tem
 
 ## Caveats
 
-- **Sales/day are TSM regional averages per auction house**, not realm-specific and not confirmed transactions.
+- **Sales/day per auction house come from [Forever AH](https://forever-ah.com)** (bought or cancelled auctions, so an upper estimate), falling back to TSM regional averages when it has no figure or is unreachable.
 - Deposit rate and market capture are **assumptions** (adjustable under Assumptions); income figures are not predictions.
 - The API gives a recipe item's binding and reputation requirement, but not whether it drops or is sold, by whom, or for how much. Those show as unknown unless `recipe_sources.json` names a source (with a link); AH absence is never taken as a source.
 - Trainer recipes have no exact skill requirement in the API, only an upper bound.
@@ -68,7 +67,9 @@ Prices come from the Umbral Market API. The tool makes one request per endpoint 
 2. Repository `MarioZitko/Wow-forever-Ah-crafting`, branch `main`, main file `app.py`.
 3. Under *Advanced settings* pick Python 3.12 or newer and deploy. You get a public `*.streamlit.app` link.
 
-Hosted mode is automatic: without `CRAFT_LOCAL=1` (set only by `start.bat`) the app never writes settings to disk, so visitors cannot see each other's data. Visitors keep settings and alerts for their browser session and can use **Export / Import** in the sidebar. The Refresh button is hidden; data refreshes itself hourly. Keep the visible "Data by Umbral Market" credit.
+Hosted mode is automatic: without `CRAFT_LOCAL=1` (set only by `start.bat`) the app never writes settings to disk, so visitors cannot see each other's data. Visitors keep settings and alerts for their browser session and can use **Export / Import** in the sidebar. The Refresh button is hidden; data refreshes itself hourly. Keep the visible "Data by Umbral Market" and "Sales/day by Forever AH" credits.
+
+Updating: commit and push to `main`; Streamlit Community Cloud redeploys the app by itself within a minute or two. Its disk is wiped on each restart, so the first visit after a restart fetches prices again and loads Forever AH sales in the background.
 
 ## Documentation
 

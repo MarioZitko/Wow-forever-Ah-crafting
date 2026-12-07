@@ -4,42 +4,47 @@ os.environ["CRAFT_LOCAL"] = "1"
 os.environ["CRAFT_SETTINGS"] = os.path.join(tempfile.mkdtemp(), "settings.json")  # never touch real settings
 from streamlit.testing.v1 import AppTest
 
-GRID = ["Recipe", "Access", "Skill", "Profit/day (est.)", "Profit/craft", "Margin", "Sales/day", "Supply (days)"]
+GRID = ["Recipe", "Access", "Skill", "Profit/day (est.)", "Profit/craft", "Margin", "Sales/day", "Supply (days)", "Risks",
+        "Skill-up chance", "Cost/skill point"]
+TABS = ["Craft now", "Learn recipes", "Level profession", "Future opportunities", "Risky", "All / Search"]
 
 
 at = AppTest.from_file("app.py", default_timeout=180).run()
 assert not at.exception, at.exception
 labels = [t.label for t in at.tabs]
 print("tabs:", labels)
-assert [l.split(" (")[0] for l in labels[:3]] == ["Craft now", "Risky", "All / Search"], labels
-craft_df = lambda a: next(t for t in a.tabs if t.label.startswith("Craft now")).dataframe[0].value
+assert [l.split(" (")[0] for l in labels[:6]] == TABS, labels
+df = lambda a, name: next(t for t in a.tabs if t.label.startswith(name)).dataframe[0].value
 
-# default: locked recipes shown (with 🔒); 8 columns, sorted by Profit/day
-craft = craft_df(at)
-assert list(craft.columns) == GRID, list(craft.columns)
-assert craft["Profit/day (est.)"].dtype.kind == "f", craft.dtypes
-s = craft["Profit/day (est.)"].fillna(-1).tolist()
+# Learn recipes: profitable unlearned plans, grid columns, sorted by Profit/day; Craft now never shows a 🔒
+learn = df(at, "Learn recipes")
+assert list(learn.columns) == GRID, list(learn.columns)
+assert learn["Profit/day (est.)"].dtype.kind == "f", learn.dtypes
+s = learn["Profit/day (est.)"].fillna(-1).tolist()
 assert s == sorted(s, reverse=True), s
-assert craft["Recipe"].str.startswith("🔒").any() and craft["Access"].str.contains("Nightclaw Druids").any()
-print("Craft now rows:", len(craft), "| first:", craft["Recipe"].iloc[0], craft["Access"].iloc[0])
+craft_tab = next(t for t in at.tabs if t.label.startswith("Craft now"))
+assert not craft_tab.dataframe or not craft_tab.dataframe[0].value["Recipe"].str.startswith("🔒").any()
+print("Learn recipes rows:", len(learn), "| first:", learn["Recipe"].iloc[0], learn["Access"].iloc[0])
 
-# switch off: no locked recipe in Craft now
-at.toggle[0].set_value(False).run()
-assert not at.exception, at.exception
-tab = next(t for t in at.tabs if t.label.startswith("Craft now"))
-assert not tab.dataframe or not tab.dataframe[0].value["Recipe"].str.startswith("🔒").any()
-print("locked hidden:", tab.label)
-
-# unlocking Nightclaw Druids brings the Skyforged rows back without a lock
+# unlocking a reputation alone never makes a Skyforged plan craftable; ticking it as learned does
 at.multiselect[0].set_value(["Nightclaw Druids"]).run()
 assert not at.exception, at.exception
-craft = craft_df(at)
-sky = craft[craft["Recipe"].str.contains("Skyforged")]
-assert len(sky) and not sky["Recipe"].str.startswith("🔒").any(), craft["Recipe"].tolist()
-print("unlocked -> Craft now:", len(craft), "rows")
+craft_tab = next(t for t in at.tabs if t.label.startswith("Craft now"))
+assert not craft_tab.dataframe or not craft_tab.dataframe[0].value["Recipe"].str.contains("Skyforged").any()
+sky = df(at, "Learn recipes")
+sky = [r.split(" ", 1)[1] for r in sky["Recipe"] if "Skyforged" in r]
+assert sky, "no Skyforged plan in Learn recipes"
+# mark it learned: click its row, switch on "I have learned this plan"
+learn = df(at, "Learn recipes")
+at.session_state["dfLearn recipes"] = {"selection": {"rows": [learn["Recipe"].str.contains(sky[0]).idxmax()], "columns": []}}
+at.run()
+next(t for t in at.toggle if t.label == "I have learned this plan").set_value(True).run()
+assert not at.exception, at.exception
+assert df(at, "Craft now")["Recipe"].str.contains(sky[0]).any()
+print("learned", sky[0], "-> Craft now")
 
 # detail panel of each tab renders (price & supply charts)
-for key in ("dfCraft now", "dfRisky"):
+for key in ("dfLearn recipes", "dfRisky"):
     at2 = AppTest.from_file("app.py", default_timeout=180)
     at2.session_state[key] = {"selection": {"rows": [0], "columns": []}}
     at2.run()

@@ -7,7 +7,8 @@ Base URL `https://umbralmarket.com/api/forever/v1`. Free, no key, GET only. Docu
 | Endpoint | Used for |
 |---|---|
 | `houses?region=` | Market list; maps a house id to rule set (PvE, PvP, RP, RP-PvP) and faction. |
-| `items?region&set&faction` | Current snapshot of one auction house: lowest buyout, market value, median, quantity, item level, required level, and TSM regional `sold_per_day`, `sale_rate` and `avg_sale`. |
+| `items?region&set&faction` | Current snapshot of one auction house: lowest buyout, market value, median, quantity, item level, required level, and TSM regional `sold_per_day` (fallback only), `sale_rate` and `avg_sale`. |
+| Forever AH `GET https://forever-ah.com/v1/houses` and `/v1/houses/{key}/market?ids=...` | Per-house `stats.sold_per_day` for every recipe product (at most 100 ids a call, ~1 request/s, free, no key; credit "Forever AH" and Blizzard's Battle.net API). Cached under `cache/fah/`, served at any age and refreshed in the background after 6 h. Counts bought or cancelled auctions, so an upper estimate. |
 | `recipes?profession=` | Every recipe of a profession: product, reagents, recipe item, skill levels. |
 | `history?region&house` | Daily prices of every item in one house for up to 90 days, in a single call. |
 | `item/{id}/tooltip` | Product: vendor sell price, used for deposits. Recipe item: binding, reputation, specialisation and class requirements (see analysis-method, Access). Some recipe items answer 404; they show as unknown. |
