@@ -58,4 +58,4 @@ skill 155 with a goal of 225.
 - The sidebar matches PLAN 2.5. The preset switches to "Custom" when a filter is edited.
 - Both test suites pass. Docs are updated per PLAN 2.7, including deleting "Findings so far" and the "DROP/VENDOR"
   wording.
-- Commit in logical steps on a branch, not on main.
+- Commit in logical steps directly on `main`. Do not create branches.
