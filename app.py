@@ -3,6 +3,7 @@ Data by Umbral Market - https://umbralmarket.com/forever
 """
 import json, os, time
 from statistics import median as st_median
+from urllib.parse import urlparse
 
 import pandas as pd
 import streamlit as st
@@ -18,18 +19,17 @@ PROFESSIONS = ["alchemy", "blacksmithing", "cooking", "enchanting", "engineering
 G = 10000  # copper per gold
 DEFAULT_CHAR = dict(region="eu", house=113, profession="blacksmithing", skill=155, target=225, budget=50.0,
                     preset="Balanced", min_roi=15, min_sales=2.0, min_profit_days=60, price_drop=10, deposit_rate=30,
-                    failed_listings=1, capture_share=10, lookback=30, drops=True)
+                    failed_listings=1, capture_share=10, lookback=30, unlocked=[])
+NEW = "+ New character"
 
 st.set_page_config(page_title="Craft Profit Dashboard", layout="wide")
 PRESETS = {"Strict": (30, 5.0, 80, 20), "Balanced": (15, 2.0, 60, 10), "Relaxed": (5, 1.0, 50, 0)}
+FILTERS = ("min_roi", "min_sales", "min_profit_days", "price_drop")
 WHY = dict(hist_data="too little price history", current_price="no current price", sales="low sales",
            roi="low profit margin", freq="not profitable most days", drop="loses money if price drops",
            deposit_known="deposit unknown", conservative="loses money at a safe sell price",
            skill_req="skill requirement unknown")
-
-
-def apply_preset():
-    ss.min_roi, ss.min_sales, ss.min_profit_days, ss.price_drop = PRESETS[ss.preset]
+WARN = ("crowded", "volatile", "24h move", "loses money at avg")
 
 
 def load_settings():
@@ -48,15 +48,37 @@ def save_settings(s):
 
 
 S = st.session_state.setdefault("_S", load_settings())
-if "init" not in st.session_state:
-    st.session_state.update(DEFAULT_CHAR)
-    st.session_state.update(S["characters"].get(S["last"] or "", {}))
-    st.session_state.update(char_name=S["last"] or "My character", init=True, bust=0)
+ss = st.session_state
+if "init" not in ss:
+    ss.update(DEFAULT_CHAR)
+    ss.update(S["characters"].get(S["last"] or "", {}))
+    ss.update(char_name=S["last"] or "My character", init=True, bust=0)
+
+
+# character profile callbacks: run before the script, so they may set widget state
+def pick_char():
+    if ss.char_pick != NEW:
+        ss.update(S["characters"][ss.char_pick], char_name=ss.char_pick)
+
+
+def new_char():
+    name = ss.new_char.strip()
+    if name:
+        ss.char_name = ss.char_pick = name
+        ss.new_char = ""
+
+
+def delete_char():
+    S["characters"].pop(ss.char_name, None)
+    name = next(iter(S["characters"]), "My character")
+    ss.update(S["characters"].get(name, {}), char_name=name, char_pick=name)
+    S["last"] = name
+    save_settings(S)
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading Umbral Market data...")
 def get_houses(region):
-    return ca.fetch("houses", {"region": region}, CACHE, 1, DEFAULT_CHAR_UA, False)
+    return ca.fetch("houses", {"region": region}, CACHE, 1, ca.DEFAULTS["ua"], False)
 
 
 @st.cache_resource(ttl=3600, show_spinner="Loading prices, recipes and history (cached 1 h)...")
@@ -64,9 +86,6 @@ def get_data(region, house, profession, lookback, bust):
     return ca.load_data(ca.make_cfg(region=region, house=house, profession=profession, lookback=lookback,
                                     cache_dir=CACHE, refresh=bust > 0))
 
-
-DEFAULT_CHAR_UA = ca.DEFAULTS["ua"]
-ss = st.session_state
 
 # ---------------------------------------------------------------- sidebar
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -88,22 +107,29 @@ with st.sidebar:
     ss.region, ss.house = mk[st.selectbox("Market", labels, index=labels.index(now))]
     ss.profession = st.selectbox("Profession", PROFESSIONS, index=PROFESSIONS.index(ss.profession))
     c1, c2 = st.columns(2)
-    ss.skill = c1.number_input("My skill", 0, 300, ss.skill)
-    ss.target = c2.number_input("Goal skill", 0, 300, ss.target)
+    ss.skill = c1.number_input("Skill", 0, 300, ss.skill)
+    ss.target = c2.number_input("Goal", 0, 300, ss.target)
     ss.budget = st.number_input("Budget (gold)", 0.0, 1e6, float(ss.budget), 10.0, help="0 = no limit")
-    ss.drops = st.toggle("Include recipes from drops / vendors", ss.drops,
-                         help="Recipes that need a recipe item (the API cannot tell drop from vendor). Off = trainer recipes only.")
-    st.radio("How picky?", list(PRESETS), horizontal=True, key="preset", on_change=apply_preset,
-             help="Strict = proven and safe. Balanced = default. Relaxed = more options, riskier.")
-    with st.expander("Advanced"):
+    picky = st.container()  # filled after the Filters expander, so it reflects this run's slider values
+    with st.expander("Assumptions"):
+        ss.deposit_rate = st.slider("Deposit % of vendor price", 0, 100, ss.deposit_rate)
+        ss.failed_listings = st.number_input("Lost listings per craft", 0, 10, ss.failed_listings)
+        ss.capture_share = st.slider("Market capture %", 1, 100, ss.capture_share,
+                                     help="Share of the regional sales estimate you expect to make")
+        ss.lookback = st.select_slider("History window (days)", [14, 30, 60, 90], ss.lookback)
+    with st.expander("Filters"):
         ss.min_roi = st.slider("Min profit margin (%)", 0, 300, ss.min_roi)
         ss.min_sales = st.number_input("Min est. sales/day", 0.0, 1000.0, float(ss.min_sales))
         ss.min_profit_days = st.slider("Profitable on at least (% of days)", 0, 100, ss.min_profit_days)
         ss.price_drop = st.slider("Still profit if price drops (%)", 0, 60, ss.price_drop)
-        ss.deposit_rate = st.slider("Deposit % of vendor price (assumed)", 0, 100, ss.deposit_rate)
-        ss.failed_listings = st.number_input("Lost listings per craft (assumed)", 0, 10, ss.failed_listings)
-        ss.capture_share = st.slider("Market capture % (assumed)", 1, 100, ss.capture_share)
-        ss.lookback = st.select_slider("History window (days)", [14, 30, 60, 90], ss.lookback)
+    # the preset shown is derived from the filter values, so editing a filter shows "Custom"
+    ss.preset = next((k for k, v in PRESETS.items() if v == tuple(ss[f] for f in FILTERS)), "Custom")
+    opts = list(PRESETS) + ["Custom"]
+    pick = picky.radio("How picky?", opts, opts.index(ss.preset), horizontal=True,
+                       help="Strict = proven and safe. Balanced = default. Relaxed = more options, riskier.")
+    if pick != ss.preset and pick in PRESETS:
+        ss.update(zip(FILTERS, PRESETS[pick]), preset=pick)
+        st.rerun()
 
 cfg = ca.make_cfg(region=ss.region, house=ss.house, profession=ss.profession, skill=ss.skill, max_skill=ss.target,
                   budget=ss.budget * G if ss.budget else None, lookback=ss.lookback,
@@ -113,42 +139,38 @@ cfg = ca.make_cfg(region=ss.region, house=ss.house, profession=ss.profession, sk
 data = get_data(ss.region, ss.house, ss.profession, ss.lookback, ss.bust)
 
 with st.sidebar:
-    with st.expander("Characters"):
-        ss.char_name = st.text_input("Name", ss.char_name)
-        if len(S["characters"]) > 1:
-            pick = st.selectbox("Switch to", list(S["characters"]))
-            if st.button("Load"):
-                ss.update(S["characters"][pick], char_name=pick)
-                st.rerun()
-    if not LOCAL:
-        st.caption("Settings and alerts live in this browser session only. Export to keep them.")
-        st.download_button("Export my settings", json.dumps(S), "craft-settings.json", "application/json")
-        up = st.file_uploader("Import settings", type="json")
-        if up is not None and ss.get("_imp") != (up.name, up.size):
-            try:
-                new = json.load(up)
-                S.clear()
-                S.update(new)
-                ss.update(S["characters"].get(S.get("last") or "", {}))
-                ss["_imp"] = (up.name, up.size)
-                st.rerun()
-            except (ValueError, AttributeError, KeyError):
-                st.error("Not a valid settings file.")
-    age = time.time() - data["fetched_ts"]
-    st.caption(f"Prices fetched {time.strftime('%H:%M', time.localtime(data['fetched_ts']))} ({age / 60:.0f} min ago)")
-    if LOCAL and st.button("Refresh prices", disabled=age < 600, help="Available 10 min after a fetch; source updates hourly"):
-        ss.bust += 1
-        st.rerun()
+    with st.expander("Profile & data"):
+        names = list(dict.fromkeys(list(S["characters"]) + [ss.char_name]))
+        if ss.get("char_pick") != NEW:
+            ss.char_pick = ss.char_name
+        st.selectbox("Character", names + [NEW], key="char_pick", on_change=pick_char)
+        if ss.char_pick == NEW:
+            st.text_input("Name", key="new_char", placeholder="e.g. alt name")
+            st.button("Save current settings as new character", on_click=new_char)
+        st.button("Delete this character", on_click=delete_char, disabled=len(S["characters"]) < 2)
+        if not LOCAL:
+            st.caption("Settings and alerts live in this browser session only. Export to keep them.")
+            st.download_button("Export my settings", json.dumps(S), "craft-settings.json", "application/json")
+            up = st.file_uploader("Import settings", type="json")
+            if up is not None and ss.get("_imp") != (up.name, up.size):
+                try:
+                    new = json.load(up)
+                    S.clear()
+                    S.update(new)
+                    ss.update(S["characters"].get(S.get("last") or "", {}), char_name=S.get("last") or "My character")
+                    ss["_imp"] = (up.name, up.size)
+                    st.rerun()
+                except (ValueError, AttributeError, KeyError):
+                    st.error("Not a valid settings file.")
+        age = time.time() - data["fetched_ts"]
+        st.caption(f"Prices fetched {time.strftime('%H:%M', time.localtime(data['fetched_ts']))} ({age / 60:.0f} min ago)")
+        if LOCAL and st.button("Refresh prices", disabled=age < 600, help="Available 10 min after a fetch; source updates hourly"):
+            ss.bust += 1
+            st.rerun()
     st.markdown("[Data by Umbral Market](https://umbralmarket.com/forever)")
 
-# settings are saved automatically
-snap = {k: ss[k] for k in DEFAULT_CHAR}
-if S["characters"].get(ss.char_name) != snap or S["last"] != ss.char_name:
-    S["characters"][ss.char_name], S["last"] = snap, ss.char_name
-    save_settings(S)
 
-
-@st.cache_data(ttl=3600, max_entries=100, show_spinner="Analysing recipes (first time also fetches vendor prices)...")
+@st.cache_data(ttl=3600, max_entries=100, show_spinner="Analysing recipes (first time also fetches tooltips)...")
 def run_analysis(cfg_json, bust):
     c = ca.make_cfg(**json.loads(cfg_json))
     return ca.analyze(get_data(c.region, c.house, c.profession, c.lookback, bust), c)
@@ -165,20 +187,38 @@ def watch_add(item, name, target):
 
 
 out, skipped = run_analysis(json.dumps(vars(cfg), sort_keys=True), ss.bust)
-if not ss.drops:
-    out = [x for x in out if not x["taught_by"]]
-st.title(f"{data['label']} - {cfg.profession.title()}")
+st.title(f"{data['label']} - {cfg.profession.title()} - {ss.char_name}")
+
+fc1, fc2 = st.columns([3, 2])
+q = fc1.text_input("Search recipe, item or material", placeholder="e.g. sterling, mithril, bar").strip().lower()
+reps = sorted({x["rep_faction"] for x in out if x["rep_faction"] and not x["hidden"]})
+ss.unlocked = fc2.multiselect("Reputations I have unlocked", reps, [u for u in ss.unlocked if u in reps],
+                              help="Recipes that need one of these move to Craft now")
+for x in out:  # cheap re-placement, so unlocking does not rerun the analysis
+    ca.place(x, cfg.skill, ss.unlocked, data["faction"])
+out = [x for x in out if not x["hidden"]]
+
+# settings are saved automatically
+snap = {k: ss[k] for k in DEFAULT_CHAR}
+if S["characters"].get(ss.char_name) != snap or S["last"] != ss.char_name:
+    S["characters"][ss.char_name], S["last"] = snap, ss.char_name
+    save_settings(S)
+
 wl = S.get("watch", {}).get(str(ss.house), {})
 hits = [(w["name"], data["cur"].get(int(k), {}).get("minp"), w["target"]) for k, w in wl.items()
         if (data["cur"].get(int(k), {}).get("minp") or 10**12) <= w["target"]]
 if hits:
     st.success("Price alert - buy now: " + ", ".join(f"{n} at {ca.gold(p)} (target {ca.gold(t)})" for n, p, t in hits))
-good = sorted([x for x in out if x["tab"] in ("Craft Now", "Learn Recipes", "Level Profession")],
-              key=lambda x: -(x["sust_day"] or 0))
+good = sorted([x for x in out if x["tab"] == "Craft now"], key=lambda x: -(x["sust_day"] or 0))
+gated = sum(x["tab"] == "Needs access" for x in out)
 if good:
-    st.success(f"{len(good)} recipes pass your filters. Best picks:")
+    st.success(f"{len(good)} recipes you can craft now pass your filters. Best picks:")
     for col, x in zip(st.columns(min(3, len(good))), good):
-        col.metric(x["recipe"], f"{ca.gold(x['cons_after'])} / craft", f"{x['tab']} · {ca.pct(x['med_roi'])} margin")
+        col.metric(x["recipe"], f"{ca.gold(x['sust_day'])} / day (est.)",
+                   f"{ca.gold(x['cons_after'])} / craft · {ca.pct(x['med_roi'])} margin")
+elif gated:
+    st.info(f"Nothing you can craft right now passes your filters. {gated} recipes pass but need more skill, "
+            "a reputation or a recipe of unknown source: see Needs access.")
 else:
     st.warning("Nothing passes these filters. Try 'Relaxed' in the sidebar, or look at the Risky tab.")
     fails = {}
@@ -187,25 +227,61 @@ else:
             if not v and x["listed"]:
                 fails[WHY[k]] = fails.get(WHY[k], 0) + 1
     st.caption("Recipes held back by: " + ", ".join(f"{k} ({v})" for k, v in sorted(fails.items(), key=lambda t: -t[1])))
-st.caption(f"Sales/day = {ca.DEMAND_SCOPE}. Prices: 'now' = lowest buyout; history = daily market value. "
-           f"Income uses an ASSUMED capture share, not a prediction. Skipped: {skipped}.")
+with st.popover("How these numbers are made"):
+    st.markdown(f"- **Sales/day** = {ca.DEMAND_SCOPE}.\n"
+                "- **Profit/craft** uses the conservative sell price (the lower of lowest buyout and the usual "
+                "market value), after the 5% AH cut and an assumed lost deposit.\n"
+                f"- **Profit/day (est.)** = profit/craft x sales/day x your assumed capture share ({ss.capture_share}%). "
+                "A ranking aid, not a prediction.\n"
+                "- **Access** comes from the recipe item's tooltip (binding, reputation, specialisation). "
+                "Vendor and zone notes come from `recipe_sources.json`, not from the API.\n"
+                f"- Skipped: {skipped}.")
 
-COLS = {"Recipe": "recipe", "Source": "source", "Profit / craft (g)": "cons", "Margin %": "roi", "Est. sales/day": "demand_day",
-        "Supply (days)": "supply_days", "Start with": "batch", "Recipe cost (g)": "rcost", "Notes": "flags",
-        "Skill req": "req_bound", "Type": "category", "Status": "status", "ROI after drop %": "droi",
-        "Verdict": "verdict", "Profit now (g)": "now", "Lost deposit (g)": "dep", "Assumed income/day (g)": "inc"}
+
+def skill_text(x):
+    """Requirement plus the skill-up colour at your skill (or at the requirement, if you are below it)."""
+    req, y, g = x["req_bound"], x["yellow"], x["grey"]
+    if req is None or y is None or g is None:
+        return "" if req is None else str(req)
+    at = max(cfg.skill, req)
+    col = "orange" if at < y else "yellow" if at < (y + g) / 2 else "green" if at < g else "grey"
+    return f"{req} {col}"
 
 
-def frame(rows):
+def icon(x):
+    if x["tab"] == "Needs access":
+        return "🔒"
+    if x["tab"] in (None, "Risky") or any(f.startswith(WARN) for f in x["flags"]):
+        return "⚠️"
+    return "✅"
+
+
+GOLD = ("Profit/day (est.)", "Profit/craft", "Profit at avg sale", "Profit now", "Lost deposit", "Recipe cost")
+FMT = {**{c: "%.2f g" for c in GOLD}, "Margin": "%.0f%%", "ROI after drop": "%.0f%%", "Sales/day": "%.1f",
+       "Supply (days)": "%.1f", "Crafts/day": "%.2f", "Sale rate": "%.2f"}
+
+
+def frame(rows, wide):
     g = lambda v: None if v is None else v / G
-    d = [dict(recipe=x["recipe"], category=x["category"], status=x["status"], req_bound=x["req_bound"],
-              roi=None if x["med_roi"] is None else x["med_roi"] * 100,
-              droi=None if x["drop_med_roi"] is None else x["drop_med_roi"] * 100, now=g(x["cur_profit"]),
-              cons=g(x["cons_after"]), dep=g(x["lost_deposit"]), demand_day=x["demand_day"],
-              supply_days=x["supply_days"], batch=x["batch"], inc=g(x["sust_day"]), rcost=g(x["recipe_price"]),
-              source=("Trainer" if not x["taught_by"] else "Recipe item (buy on AH)" if x["recipe_price"]
-                    else "DROP/VENDOR recipe (not on AH)"), verdict=x["tab"] or "Rejected", flags="; ".join(WHY.get(f, f) for f in x["flags"]) or "OK") for x in rows]
-    return pd.DataFrame(d, columns=list(COLS.values())).rename(columns={v: k for k, v in COLS.items()})
+    pc = lambda v: None if v is None else v * 100
+    d = []
+    for x in rows:
+        r = {"Recipe": f"{icon(x)} {x['recipe']}", "Access": ca.access_text(x), "Skill": skill_text(x),
+             "Profit/day (est.)": g(x["sust_day"]), "Profit/craft": g(x["cons_after"]), "Margin": pc(x["med_roi"]),
+             "Sales/day": x["demand_day"], "Supply (days)": x["supply_days"]}
+        if wide:
+            r.update({"Start with": x["batch"], "Crafts/day": x["crafts_day"], "Sale rate": x["sale_rate"],
+                      "Profit at avg sale": g(x["avg_sale_profit"]), "Type": x["category"], "Item level": x["ilvl"],
+                      "Req. level": x["req_level"], "ROI after drop": pc(x["drop_med_roi"]),
+                      "Profit now": g(x["cur_profit"]), "Lost deposit": g(x["lost_deposit"]),
+                      "Recipe cost": g(x["recipe_price"]), "Verdict": x["tab"] or "Rejected",
+                      "Notes": "; ".join(WHY.get(f, f) for f in x["flags"])})
+        d.append(r)
+    df = pd.DataFrame(d)
+    for c in df.columns:
+        if c in FMT or c in ("Start with", "Item level", "Req. level"):
+            df[c] = pd.to_numeric(df[c], errors="coerce")  # NaN shows as an empty cell, never "None"
+    return df
 
 
 def explain(r):
@@ -231,56 +307,96 @@ def explain(r):
         why.append(f"Crowded: {r['supply_days']:.0f} days of supply already listed.")
     if not r["passes"]["deposit_known"] and r["listed"]:
         why.append("Vendor price unknown, so deposit loss could not be estimated.")
-    if r["recipe_price"] is None and r["taught_by"]:
-        why.append("Recipe price/source is unknown (not on the AH).")
     return why
+
+
+def access_lines(r):
+    """What it takes to learn the recipe, each fact with its source."""
+    out = [f"**Access:** {ca.access_text(r)} · obtainable: **{r['obtainable']}**"]
+    if r["access"] == "trainer":
+        out.append("Learned from a trainer; trainer cost and exact skill requirement are not in the API.")
+    else:
+        items = ", ".join(f"[{i}]({ca.ITEM_URL.format(i)})" for i in r["taught_by"])
+        out.append(f"Taught by item {items} (binding and requirements from its tooltip). AH price: "
+                   f"{ca.gold(r['recipe_price']) if r['recipe_price'] else 'not listed'}"
+                   + (f" · payback ≈ {r['recipe_price'] / r['cons_after']:.0f} crafts"
+                      if r["recipe_price"] and (r["cons_after"] or 0) > 0 else ""))
+        if r["access"] in ("bop", "unknown") or r["access_extra"]:
+            out.append("Where the recipe drops or is sold is not in the API: unknown unless noted below.")
+    if r["source_note"]:
+        refs = [u for u in (r["source_ref"], r.get("vendor_ref")) if u]
+        out.append(f"{r['source_note']} (reported by " + ", ".join(
+            f"[{urlparse(u).netloc}]({u})" for u in dict.fromkeys(refs)) + ", not from the API)")
+    if skill_text(r).endswith("grey"):
+        out.append("Grey at your skill: gives no skill-ups, profit only.")
+    return out
 
 
 def detail(r):
     st.subheader(r["recipe"])
-    st.markdown(f"Makes [{r['pname']}]({ca.ITEM_URL.format(r['product'])}) x{r['qty_made']} · {r['category']} · "
-                f"{r['status']} · skill req {r['req'] if r['req'] is not None else '<= ' + str(r['req_bound']) + ' (trainer; exact req unknown)'}")
-    m = st.columns(5)
-    m[0].metric("Profit now (exec.)", ca.gold(r["cur_profit"]))
-    m[1].metric("Conservative after deposit", ca.gold(r["cons_after"]))
-    m[2].metric("Hist. ROI / after drop", f"{ca.pct(r['med_roi'])} / {ca.pct(r['drop_med_roi'])}")
-    m[3].metric("Supply (days)", "n/a" if r["supply_days"] is None else f"{r['supply_days']:.1f}")
-    m[4].metric("Suggested first batch", r["batch"])
-    if r["tab"] in (None, "Risky Crafts"):
+    st.markdown(f"Makes [{r['pname']}]({ca.ITEM_URL.format(r['product'])}) x{r['qty_made']} · {r['category']}"
+                + (f" · item level {r['ilvl']}" if r["ilvl"] else "") + (f" · requires level {r['req_level']}" if r["req_level"] else "")
+                + f" · skill {r['req'] if r['req'] is not None else '<= ' + str(r['req_bound']) + ' (trainer; exact req unknown)'}"
+                + f" · verdict: {r['tab'] or 'Rejected'}")
+    m = st.columns(6)
+    m[0].metric("Profit/day (est.)", ca.gold(r["sust_day"]))
+    m[1].metric("Profit/craft", ca.gold(r["cons_after"]), help="Conservative sell price, after AH cut and lost deposit")
+    m[2].metric("Crafts/day (est.)", f"{r['crafts_day']:.2f}", help="Sales/day x your capture share")
+    warn = r["avg_sale_profit"] is not None and r["avg_sale_profit"] <= 0
+    m[3].metric("Profit at avg sale" + (" ⚠️" if warn else ""), ca.gold(r["avg_sale_profit"]),
+                help="At TSM's regional average sale price. Information only; not used by any check.")
+    m[4].metric("Supply (days)", "n/a" if r["supply_days"] is None else f"{r['supply_days']:.1f}")
+    m[5].metric("Start with", r["batch"])
+    st.caption(f"Profit now {ca.gold(r['cur_profit'])} · margin {ca.pct(r['med_roi'])}, after a price drop "
+               f"{ca.pct(r['drop_med_roi'])} · lost deposit {ca.gold(r['lost_deposit'])} · recipe cost "
+               f"{ca.gold(r['recipe_price'])}")
+    if r["tab"] in (None, "Risky"):
         st.info("**Why not recommended?**\n\n" + "\n".join("- " + w for w in explain(r)))
     elif r["flags"]:
         st.warning("Notes: " + "; ".join(WHY.get(f, f) for f in r["flags"]))
+    st.markdown("\n\n".join(access_lines(r)))
+
+    st.markdown("**Price & supply**")
     win = st.radio("History window", [7, 30], horizontal=True, key=f"win{r['product']}{r['recipe_id']}")
     days, mkt = ca.series(data, cfg, r["product"], "mkt", win)
     _, minp = ca.series(data, cfg, r["product"], "minp", win)
     _, med = ca.series(data, cfg, r["product"], "med", win)
-    _, cost = ca.cost_series(data, cfg, r)
+    _, qty = ca.series(data, cfg, r["product"], "qty", win)
     idx = pd.to_datetime(days, unit="s")
     c1, c2 = st.columns(2)
     with c1:
-        st.caption("Product price (gold): lowest / market value / median")
-        st.line_chart(pd.DataFrame({"lowest": [v and v / G for v in minp], "market": [v and v / G for v in mkt],
-                                    "median": [v and v / G for v in med]}, index=idx))
+        st.caption("Product price (gold): lowest / market / median, and TSM average sale price")
+        pr = {"lowest": [v and v / G for v in minp], "market": [v and v / G for v in mkt],
+              "median": [v and v / G for v in med]}
+        if r["avg_sale"]:
+            pr["avg sale (TSM)"] = [r["avg_sale"] / G] * len(idx)
+        st.line_chart(pd.DataFrame(pr, index=idx))
     with c2:
-        st.caption("Material cost vs net sale value per craft (gold, after AH fee)")
+        st.caption("Units listed per day")
+        st.bar_chart(pd.DataFrame({"listed units": qty}, index=idx))
+    st.caption(f"TSM regional: ~{r['demand_day']:.1f} sold/day per house, sale rate "
+               f"{ca.pct(r['sale_rate'])}. Listings, not sales: there is no "
+               f"sales history. Now {r['qty_listed']} units in {r['auctions']} auctions; lowest buyout "
+               f"{ca.gold(r['cur_sell'])}, usual {ca.gold(r['hist_price'])}, conservative price used "
+               f"{ca.gold(r['cons_sell'])}.")
+    with st.expander("Material cost vs net sale value"):
+        _, cost = ca.cost_series(data, cfg, r)
         net = [None if v is None else v * r["qty_made"] * (1 - cfg.ah_cut) / G for v in mkt]
         cc = [None if v is None else v / G for v in cost[-win:]]
         st.line_chart(pd.DataFrame({"materials": cc, "net sale": net,
                                     "profit": [None if a is None or b is None else a - b for a, b in zip(net, cc)]}, index=idx))
-    st.markdown("**Competition & demand**")
-    st.write(f"{r['qty_listed']} units in {r['auctions']} auctions listed; est. sales/day {r['demand_day']:.1f} "
-             f"(*{ca.DEMAND_SCOPE}*). Lowest buyout now {ca.gold(r['cur_sell'])} vs historical market value "
-             f"{ca.gold(r['hist_price'])} (conservative sell price used: {ca.gold(r['cons_sell'])}).")
+
     n = max(r["batch"], 1)
     st.markdown(f"**Shopping list** for {n} craft(s) at current lowest buyouts (depth beyond the cheapest listing is unknown)")
-    med = usual
-    sl = pd.DataFrame([dict(Material=nm, Need=q * n, Listed=have, **{"Unit (g)": None if p is None else p / G},
-                            **{"Usual (g)": None if not med(rid) else med(rid) / G},
-                            **{"Now vs usual %": None if p is None or not med(rid) else (p / med(rid) - 1) * 100},
-                            **{"Line (g)": None if p is None else p * q * n / G},
+    sl = pd.DataFrame([dict(Material=nm, Need=q * n, Listed=have, **{"Unit": None if p is None else p / G},
+                            **{"Usual": None if not usual(rid) else usual(rid) / G},
+                            **{"Now vs usual": None if p is None or not usual(rid) else (p / usual(rid) - 1) * 100},
+                            **{"Line": None if p is None else p * q * n / G},
                             Note="NO LISTING" if p is None else "short supply" if (have or 0) < q * n else "")
                        for rid, nm, q, p, have in r["reagents"]])
-    st.dataframe(sl, hide_index=True, width="stretch")
+    st.dataframe(sl, hide_index=True, width="stretch", column_config={
+        **{c: st.column_config.NumberColumn(format="%.2f g") for c in ("Unit", "Usual", "Line")},
+        "Now vs usual": st.column_config.NumberColumn(format="%+.0f%%")})
     tot = sum(p * q * n for _, _, q, p, _ in r["reagents"] if p)
     unpriced = any(p is None for *_, p, _ in r["reagents"])
     st.write(f"Total {ca.gold(tot)}{' + unpriced items' if unpriced else ''}" +
@@ -288,55 +404,54 @@ def detail(r):
     if st.button("Watch these materials", key=f"w{r['recipe_id']}{r['product']}",
                  help="Alerts when each material is 10% below its usual price"):
         for rid, nm, *_ in r["reagents"]:
-            if med(rid):
-                watch_add(rid, nm, med(rid) * 0.9)
+            if usual(rid):
+                watch_add(rid, nm, usual(rid) * 0.9)
         st.toast("Added to Price Alerts")
-    st.markdown("**Recipe acquisition**")
-    if r["taught_by"]:
-        st.write(f"Taught by item(s) {', '.join(f'[{i}]({ca.ITEM_URL.format(i)})' for i in r['taught_by'])} · price on AH: "
-                 f"{ca.gold(r['recipe_price']) if r['recipe_price'] else 'unknown'} · source: {r['recipe_source']}"
-                 + (f" · payback ≈ {r['recipe_price'] / r['cons_after']:.0f} crafts"
-                    if r["recipe_price"] and (r["cons_after"] or 0) > 0 else ""))
-    else:
-        st.write("Learned from a trainer; trainer cost and exact skill requirement are not in the API (unknown).")
 
 
-q = st.text_input("Search recipe, item or material", placeholder="e.g. sterling, mithril, bar").strip().lower()
 hit = lambda x: not q or q in x["recipe"].lower() or q in x["pname"].lower() or any(q in rg[1].lower() for rg in x["reagents"])
+SORTS = {"Profit/day": "sust_day", "Profit/craft": "cons_after", "Margin": "med_roi"}
 
 
 @st.fragment
-def show(tab, key, note):
+def show(key, note):
     rows = [x for x in out if (x["tab"] == key or key == "All") and hit(x)]
     st.caption(note)
-    if key == "Risky Crafts" and not q and not st.checkbox("Also show items nobody is selling (no price data)", False, key="exp"):
+    c1, c2, c3 = st.columns([3, 2, 2])
+    by = SORTS[c1.segmented_control("Sort by", list(SORTS), default="Profit/day", key=f"sort{key}") or "Profit/day"]
+    wide = c2.checkbox("More columns", key=f"wide{key}")
+    if key == "Risky" and not q and not c3.checkbox("Also show items nobody is selling", False, key="exp"):
         rows = [x for x in rows if x["listed"]]
-    rows.sort(key=lambda x: (x["sust_day"] is None, -(x["sust_day"] or 0), -(x["med_roi"] or -9)))
+    # Needs access: rows that only need more skill first (normal progress), then real blockers
+    rows.sort(key=lambda x: (key == "Needs access" and x["obtainable"] != "yes", x[by] is None, -(x[by] or 0),
+                             -(x["med_roi"] or -9)))
     if not rows:
-        st.info("Nothing passes the current filters. Loosen them in the sidebar.")
+        st.info("Nothing here with the current filters.")
         return
-    df = frame(rows)
+    df = frame(rows, wide)
+    cc = {c: st.column_config.NumberColumn(format=f) for c, f in FMT.items() if c in df.columns}
+    cc["Recipe"] = st.column_config.TextColumn(pinned=True)
     ev = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                      key=f"df{key}", column_config={c: st.column_config.NumberColumn(format="%.2f")
-                                                      for c in df.columns if "(g)" in c or "%" in c})
+                      key=f"df{key}", column_config=cc)
     if ev.selection.rows:
         detail(rows[ev.selection.rows[0]])
     else:
-        st.caption("Click a row for price history, materials, shopping list and recipe info.")
+        st.caption("Click a row for price & supply, access, materials and a shopping list.")
 
 
-t1, t2, t3, t4, t5, t6 = st.tabs(["Craft Now", "Learn Recipes", "Level Profession", "Risky Crafts", "All / Search", f"Price Alerts ({len(hits)} ready)" if hits else "Price Alerts"])
-with t1:
-    show(t1, "Craft Now", "Learned or trainer-accessible, skill requirement verified <= current skill, all filters pass.")
-with t2:
-    show(t2, "Learn Recipes", "Pass all filters; need a recipe item you have not learned (req <= current skill).")
-with t3:
-    show(t3, "Level Profession", "Pass all filters but need more skill (<= target skill). Trainer recipes show an upper bound only.")
-with t4:
-    show(t4, "Risky Crafts", "Fail at least one filter (see Flags) but are historically profitable, or have no listings (experimental). Not recommended.")
-with t5:
-    show(t5, "All", "Every recipe, including rejected ones. Use the search box above to find a specific item.")
-with t6:
+TABDEF = [("Craft now", "You can learn and craft these now, and they pass all filters. 🔒 gated · ⚠️ warning · ✅ ok."),
+          ("Needs access", "Pass all filters but need more skill, a reputation, or a recipe whose source is unknown."),
+          ("Risky", "Fail at least one filter but were historically profitable, or have no listings. Not recommended."),
+          ("All", "Every recipe, including rejected ones. Use the search box to find a specific item.")]
+cnt = {k: sum((x["tab"] == k or k == "All") and hit(x) for x in out) for k, _ in TABDEF}
+labels = [f"{'All / Search' if k == 'All' else k} ({cnt[k]})" for k, _ in TABDEF]
+labels.append(f"Price Alerts ({len(hits)} ready)" if hits else "Price Alerts")
+first = next((lab for lab, (k, _) in zip(labels, TABDEF) if cnt[k]), labels[0])
+tabs = st.tabs(labels, default=first)
+for t, (k, note) in zip(tabs, TABDEF):
+    with t:
+        show(k, note)
+with tabs[-1]:
     st.caption("Alerts show here and at the top while this page is open. Prices refresh hourly.")
     q2 = st.text_input("Add a material", placeholder="e.g. silver bar", key="wsearch").strip().lower()
     if q2:
@@ -359,20 +474,20 @@ with t6:
             c = data["cur"].get(int(k), {})
             u = usual(int(k))
             now_p = c.get("minp")
-            rows.append({"Material": w["name"], "Now (g)": now_p and now_p / G, "Usual (g)": u and u / G,
-                         "Target (g)": w["target"] / G, "Status": "BUY NOW" if now_p and now_p <= w["target"]
+            rows.append({"Material": w["name"], "Now": now_p and now_p / G, "Usual": u and u / G,
+                         "Target": w["target"] / G, "Status": "BUY NOW" if now_p and now_p <= w["target"]
                          else "no listing" if not now_p else "waiting", "Remove": False, "_id": k})
         df = pd.DataFrame(rows)
         ed = st.data_editor(df.drop(columns="_id"), hide_index=True, width="stretch", key="wl",
-                            disabled=["Material", "Now (g)", "Usual (g)", "Status"],
-                            column_config={c: st.column_config.NumberColumn(format="%.2f") for c in ("Now (g)", "Usual (g)", "Target (g)")})
+                            disabled=["Material", "Now", "Usual", "Status"],
+                            column_config={c: st.column_config.NumberColumn(format="%.2f g") for c in ("Now", "Usual", "Target")})
         changed = False
         for (_, row), k in zip(ed.iterrows(), df["_id"]):
             if row["Remove"]:
                 wl.pop(k)
                 changed = True
-            elif abs(row["Target (g)"] * G - wl[k]["target"]) > 0.5:
-                wl[k]["target"] = int(row["Target (g)"] * G)
+            elif abs(row["Target"] * G - wl[k]["target"]) > 0.5:
+                wl[k]["target"] = int(row["Target"] * G)
                 changed = True
         if changed:
             save_settings(S)
